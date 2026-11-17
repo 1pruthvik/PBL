@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1120" viewBox="0 0 1560 1120" role="img" aria-labelledby="title desc">
+  <title id="title">Project overview: Detection and Prevention of Unauthorized AI Model Extraction and Replication</title>
+  <desc id="desc">A four-stage, authorized local experiment: train a teacher model, expose it through a local prediction API, query it and save input-output pairs, and train and evaluate a substitute model. A protection layer monitors query behaviour and applies graduated controls. All experiments use only a student-owned model.</desc>
+  <defs>
+    <linearGradient id="header" x1="0" x2="1"><stop offset="0" stop-color="#302f9b"/><stop offset="1" stop-color="#2786e8"/></linearGradient>
+    <linearGradient id="blue" x1="0" x2="1"><stop offset="0" stop-color="#e7f0ff"/><stop offset="1" stop-color="#f5f8ff"/></linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#102a43" flood-opacity=".09"/></filter>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#56657a"/></marker>
+    <marker id="arrowBlue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#3278dc"/></marker>
+    <marker id="arrowGreen" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#19836b"/></marker>
+    <style>
+      text{font-family:Inter,Segoe UI,Arial,sans-serif;fill:#172b4d}.title{font-size:30px;font-weight:750;fill:#fff}.subtitle{font-size:15px;fill:#eaf2ff}.section{font-size:19px;font-weight:750}.cardTitle{font-size:18px;font-weight:750}.body{font-size:14px;fill:#526277}.small{font-size:12px;fill:#607086}.step{font-size:12px;font-weight:800;letter-spacing:1.1px}.chip{font-size:12px;font-weight:650}.white{fill:#fff}.bold{font-weight:700}
+    </style>
+  </defs>
+  <rect width="1560" height="1120" fill="#f5f8fc"/>
+  <rect x="0" y="0" width="1560" height="135" rx="0" fill="url(#header)"/>
+  <text class="title" x="58" y="57">Detection and Prevention of Unauthorized</text>
+  <text class="title" x="58" y="94">AI Model Extraction and Replication</text>
+  <text class="subtitle" x="1110" y="58" text-anchor="end">PROJECT IN ONE PICTURE</text>
+  <rect x="1191" y="37" width="311" height="46" rx="23" fill="#ffffff" fill-opacity=".15" stroke="#ffffff" stroke-opacity=".3"/>
+  <text x="1346" y="66" text-anchor="middle" class="chip white">SAFE SCOPE · YOUR OWN MODEL ONLY</text>
+
+  <text x="58" y="178" class="section">What we build and test</text>
+  <text x="1500" y="178" text-anchor="end" class="small">The substitute learns behaviour from API answers — not from the teacher's code or training data.</text>
+
+  <!-- Process cards -->
+  <g filter="url(#shadow)">
+    <rect x="55" y="205" width="320" height="350" rx="18" fill="#fff" stroke="#d9e3ef"/>
+    <rect x="410" y="205" width="320" height="350" rx="18" fill="#fff" stroke="#d9e3ef"/>
+    <rect x="765" y="205" width="320" height="350" rx="18" fill="#fff" stroke="#d9e3ef"/>
+    <rect x="1120" y="205" width="385" height="350" rx="18" fill="#fff" stroke="#d9e3ef"/>
+  </g>
+  <rect x="55" y="205" width="320" height="8" rx="4" fill="#5167d8"/>
+  <rect x="410" y="205" width="320" height="8" rx="4" fill="#267dd5"/>
+  <rect x="765" y="205" width="320" height="8" rx="4" fill="#e09a28"/>
+  <rect x="1120" y="205" width="385" height="8" rx="4" fill="#8a5dc1"/>
+
+  <!-- 1 -->
+  <circle cx="88" cy="250" r="17" fill="#5167d8"/><text x="88" y="255" text-anchor="middle" class="chip white">1</text>
+  <text x="116" y="246" class="step" fill="#5167d8">TRAIN</text><text x="116" y="269" class="cardTitle">Teacher model</text>
+  <rect x="79" y="299" width="271" height="79" rx="12" fill="#f2f5ff" stroke="#d9e0f6"/>
+  <text x="96" y="326" class="body bold">Synthetic classification data</text>
+  <text x="96" y="349" class="small">Inputs + labels; no real student records</text>
+  <path d="M214 383 v28" stroke="#8390a5" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="79" y="421" width="271" height="73" rx="12" fill="#eef1ff" stroke="#ced5f4"/>
+  <text x="96" y="450" class="cardTitle" font-size="16">Owned classifier f(x)</text>
+  <text x="96" y="474" class="small">e.g. logistic regression / small MLP</text>
+  <text x="79" y="529" class="small">Known model, weights and training recipe.</text>
+
+  <!-- 2 -->
+  <circle cx="443" cy="250" r="17" fill="#267dd5"/><text x="443" y="255" text-anchor="middle" class="chip white">2</text>
+  <text x="471" y="246" class="step" fill="#267dd5">PUBLISH LOCALLY</text><text x="471" y="269" class="cardTitle">Black-box prediction API</text>
+  <rect x="434" y="299" width="271" height="78" rx="12" fill="#eef6ff" stroke="#d1e4fa"/>
+  <text x="451" y="326" class="body bold">Input x → prediction f(x)</text>
+  <text x="451" y="350" class="small">Run on localhost / private lab network</text>
+  <rect x="434" y="394" width="126" height="67" rx="11" fill="#f6f8fb" stroke="#e0e7ef"/>
+  <text x="497" y="420" text-anchor="middle" class="chip">Label only</text><text x="497" y="440" text-anchor="middle" class="small">lower leakage</text>
+  <rect x="572" y="394" width="133" height="67" rx="11" fill="#fff7e8" stroke="#f1dfba"/>
+  <text x="638" y="420" text-anchor="middle" class="chip">Label + scores</text><text x="638" y="440" text-anchor="middle" class="small">more leakage</text>
+  <text x="434" y="495" class="small">Compare both response settings in the lab.</text>
+  <text x="434" y="521" class="small">Never expose a real department system.</text>
+
+  <!-- 3 -->
+  <circle cx="798" cy="250" r="17" fill="#e09a28"/><text x="798" y="255" text-anchor="middle" class="chip white">3</text>
+  <text x="826" y="246" class="step" fill="#bd7616">AUTHORIZED RED TEAM</text><text x="826" y="269" class="cardTitle">Query + collect answers</text>
+  <rect x="789" y="299" width="271" height="64" rx="12" fill="#fff7e8" stroke="#f0dfbb"/>
+  <text x="806" y="325" class="body bold">Choose query strategy</text>
+  <text x="806" y="346" class="small">Random · coverage · adaptive / uncertain</text>
+  <rect x="789" y="378" width="271" height="72" rx="12" fill="#fffaf0" stroke="#f1e7d2"/>
+  <text x="806" y="406" class="body bold">Query your own local API</text>
+  <text x="806" y="430" class="small">Save only (input, API response) pairs</text>
+  <rect x="789" y="467" width="271" height="46" rx="10" fill="#fff1d9"/>
+  <text x="924" y="496" text-anchor="middle" class="chip" fill="#8e5c13">No code, weights or train data given</text>
+  <text x="789" y="536" class="small">Keep an untouched test set for evaluation.</text>
+
+  <!-- 4 -->
+  <circle cx="1153" cy="250" r="17" fill="#8a5dc1"/><text x="1153" y="255" text-anchor="middle" class="chip white">4</text>
+  <text x="1181" y="246" class="step" fill="#8a5dc1">MEASURE</text><text x="1181" y="269" class="cardTitle">Substitute model + report</text>
+  <rect x="1144" y="299" width="337" height="75" rx="12" fill="#f7f1fd" stroke="#e5d9f3"/>
+  <text x="1162" y="328" class="body bold">Train g(x) from collected pairs</text>
+  <text x="1162" y="352" class="small">g imitates f; it need not copy f's internals</text>
+  <text x="1144" y="405" class="chip">Report these separately</text>
+  <rect x="1144" y="418" width="105" height="57" rx="10" fill="#f6f8fb" stroke="#e2e8f0"/>
+  <rect x="1260" y="418" width="105" height="57" rx="10" fill="#f6f8fb" stroke="#e2e8f0"/>
+  <rect x="1376" y="418" width="105" height="57" rx="10" fill="#f6f8fb" stroke="#e2e8f0"/>
+  <text x="1196" y="442" text-anchor="middle" class="small bold">Fidelity</text><text x="1196" y="462" text-anchor="middle" class="small">agreement</text>
+  <text x="1312" y="442" text-anchor="middle" class="small bold">Accuracy</text><text x="1312" y="462" text-anchor="middle" class="small">true labels</text>
+  <text x="1428" y="442" text-anchor="middle" class="small bold">Queries</text><text x="1428" y="462" text-anchor="middle" class="small">to reach goal</text>
+  <text x="1144" y="510" class="small">Use the same held-out inputs for f and g.</text>
+  <text x="1144" y="535" class="small">Plot fidelity vs. query budget / defence.</text>
+
+  <!-- flow arrows -->
+  <path d="M378 333 H399" stroke="#56657a" stroke-width="2.4" marker-end="url(#arrow)"/>
+  <text x="388" y="318" text-anchor="middle" class="small">deploy</text>
+  <path d="M760 327 H738" stroke="#3278dc" stroke-width="2.4" marker-end="url(#arrowBlue)"/>
+  <text x="749" y="311" text-anchor="middle" class="small">query x</text>
+  <path d="M738 377 H760" stroke="#19836b" stroke-width="2.4" marker-end="url(#arrowGreen)"/>
+  <text x="749" y="397" text-anchor="middle" class="small">f(x)</text>
+  <path d="M1093 333 H1110" stroke="#56657a" stroke-width="2.4" marker-end="url(#arrow)"/>
+  <text x="1102" y="318" text-anchor="middle" class="small">pairs</text>
+
+  <!-- protection plane -->
+  <rect x="55" y="600" width="1450" height="300" rx="20" fill="#edf7f5" stroke="#cfe7e1"/>
+  <text x="84" y="642" class="section" fill="#176c5a">Protection layer: observe, score risk, respond proportionately</text>
+  <text x="1475" y="642" text-anchor="end" class="small">Detection helps; no single control guarantees prevention.</text>
+  <rect x="84" y="676" width="328" height="119" rx="14" fill="#fff" stroke="#d3e6e1"/>
+  <rect x="450" y="676" width="328" height="119" rx="14" fill="#fff" stroke="#d3e6e1"/>
+  <rect x="816" y="676" width="328" height="119" rx="14" fill="#fff" stroke="#d3e6e1"/>
+  <rect x="1182" y="676" width="290" height="119" rx="14" fill="#fff" stroke="#d3e6e1"/>
+  <text x="106" y="711" class="cardTitle" font-size="16">A. Log minimal telemetry</text>
+  <text x="106" y="738" class="body">Per-key volume · burst rate · timing</text>
+  <text x="106" y="762" class="body">Input novelty / coverage · output use</text>
+  <text x="472" y="711" class="cardTitle" font-size="16">B. Score behaviour over windows</text>
+  <text x="472" y="738" class="body">Combine signals; do not block on volume alone.</text>
+  <text x="472" y="762" class="body">Calibrate on benign + authorized attack traffic.</text>
+  <text x="838" y="711" class="cardTitle" font-size="16">C. Graduated response</text>
+  <text x="838" y="738" class="body">Warn → rate limit → authenticate / review</text>
+  <text x="838" y="762" class="body">Minimize precision only if task allows.</text>
+  <text x="1204" y="711" class="cardTitle" font-size="16">D. Verify ownership</text>
+  <text x="1204" y="738" class="body">Optional watermark / fingerprint</text>
+  <text x="1204" y="762" class="body">Evidence after suspected theft</text>
+  <path d="M415 783 H442" stroke="#19836b" stroke-width="2.4" marker-end="url(#arrowGreen)"/>
+  <path d="M781 783 H808" stroke="#19836b" stroke-width="2.4" marker-end="url(#arrowGreen)"/>
+  <path d="M1147 783 H1174" stroke="#19836b" stroke-width="2.4" marker-end="url(#arrowGreen)"/>
+  <text x="84" y="844" class="small">Design balance:</text>
+  <rect x="179" y="821" width="250" height="39" rx="19" fill="#dff3ed"/><text x="304" y="846" text-anchor="middle" class="chip" fill="#176c5a">Lower extraction fidelity</text>
+  <rect x="445" y="821" width="250" height="39" rx="19" fill="#e9f0fb"/><text x="570" y="846" text-anchor="middle" class="chip" fill="#345b91">Preserve useful predictions</text>
+  <rect x="711" y="821" width="250" height="39" rx="19" fill="#f4edfb"/><text x="836" y="846" text-anchor="middle" class="chip" fill="#70469e">Keep false alarms low</text>
+  <text x="1475" y="846" text-anchor="end" class="small">Protect IP without harming legitimate users.</text>
+
+  <!-- safety / takeaway -->
+  <rect x="55" y="930" width="1450" height="125" rx="18" fill="#fff" stroke="#dce4ee"/>
+  <circle cx="96" cy="976" r="20" fill="#e8f2ff"/><text x="96" y="982" text-anchor="middle" class="cardTitle" fill="#3278dc">i</text>
+  <text x="130" y="969" class="cardTitle">The key research question</text>
+  <text x="130" y="996" class="body">How much of a student-built model's behaviour can be reproduced from queries, and which lightweight controls detect or reduce that copying?</text>
+  <text x="130" y="1026" class="small">Boundary: use synthetic / approved data, a model you trained, and a local API; do not query third-party services or real student records.</text>
+  <text x="1500" y="1090" text-anchor="end" class="small">Teacher = protected original · Substitute = independently trained approximation · Fidelity ≠ identical parameters</text>
+</svg>
