@@ -1,0 +1,11 @@
+{
+  "note": "Illustrative parity reference rows for examples/stock_price_linear.json (integration test fixture only).",
+  "rtol": 1e-6,
+  "atol": 1e-6,
+  "rows": [
+    {"features": [150.0, 152.0, 148.0, 50.0], "expected_prediction": 150.4},
+    {"features": [100.0, 104.0, 98.0, 25.0], "expected_prediction": 100.95},
+    {"features": [200.0, 205.0, 195.0, 100.0], "expected_prediction": 200.95},
+    {"features": [50.0, 52.0, 49.0, 10.0], "expected_prediction": 50.47}
+  ]
+}

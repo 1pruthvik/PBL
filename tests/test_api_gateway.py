@@ -61,7 +61,7 @@ class GatewayProxyTests(unittest.TestCase):
 
     def test_forwards_original_json_bytes_and_returns_original_body(self):
         request = b'{ "features" : [150.0,152.0,148.0,50.0] }'
-        status, headers, body, _ = server.upstream_request(request)
+        status, headers, body, _ = server._proxy_json_request(request)
         self.assertEqual(status, 200)
         self.assertEqual(UpstreamHandler.received, request)
         self.assertEqual(UpstreamHandler.authorization, "Bearer test-upstream-secret")
@@ -70,7 +70,7 @@ class GatewayProxyTests(unittest.TestCase):
 
     def test_does_not_follow_upstream_redirects(self):
         UpstreamHandler.redirect = True
-        status, _, body, _ = server.upstream_request(b'{"features":[]}')
+        status, _, body, _ = server._proxy_json_request(b'{"features":[]}')
         self.assertEqual(status, 502)
         self.assertIn(b"redirects are disabled", body)
 
