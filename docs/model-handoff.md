@@ -1,43 +1,67 @@
-# Upload and protect a model
+# Upload, Protect, and Verify a Model
 
-The Model Intake panel accepts **data-only `modelguard.linear.v1` JSON**. It never deserializes Python objects. Pickle/joblib files are intentionally unsupported because loading arbitrary pickle can execute code. The uploaded artifact is validated and saved under the ignored local `instance/` directory; it becomes the active model served by `POST /api/predict` and remains active after a local server restart. `Restore demo teacher` switches back to the built-in student-outcome classifier and deletes the deployed JSON file.
+ModelGuard's Model Intake accepts two safe formats and never deserializes Python pickle/joblib objects:
 
-## Supported model functions
+1. **`modelguard.linear.v1` JSON** — linear regression and binary logistic regression with optional `feature_means` and `feature_scales`.
+2. **Constrained ONNX (`modelguard.onnx.v1` JSON or raw `.onnx`)** — linear models, decision trees, tree ensembles (`ai.onnx.ml`), multi-class classifiers, and feedforward neural networks executed on CPU via `onnxruntime` (`CPUExecutionProvider`).
 
-- Linear regression: `y = intercept + sum(coef[i] * ((x[i] - mean[i]) / scale[i]))`.
-- Binary logistic regression: the same linear score passed through the logistic sigmoid; output includes the binary prediction and score.
-- Up to 128 numeric features, optional standardization vectors and a suggested example input for the UI.
+Uploaded models are validated and persisted under the ignored [`instance/`](../.gitignore) directory (`instance/deployed_model.json` and, for ONNX, `instance/deployed_model.onnx`), surviving local server restarts. `Restore demo teacher` (`POST /api/model/reset`) deletes those persisted files and switches back to the built-in synthetic student-outcome classifier.
 
-For successful requests, the policy wrapper does not modify model features or prediction values. It validates the feature vector, enforces the per-client request limit and attaches request/latency metadata. Over-limit requests are rejected with HTTP 429 rather than receiving fabricated values. The API response carries the model prediction in `prediction` (or `label` for the built-in teacher); clients should read that field and ignore ModelGuard metadata. Network overhead can add latency; no model-accuracy change is intended.
+## Unsupported formats
 
-## Example
+The server and UI reject `.pkl`, `.pickle`, `.joblib`, `.cloudpickle`, `.pt`, `.pth`, `.skops`, and standalone `.safetensors` files, as well as ONNX graphs containing:
+- External tensor data references (`TensorProto.EXTERNAL` / `external_data`)
+- Custom operator domains outside `""`, `"ai.onnx"`, and `"ai.onnx.ml"`
+- Unbounded control-flow ops (`Loop`, `Scan`)
+- Missing/non-2D `[batch, N]` numeric inputs or non-finite smoke-test outputs
 
-The repository includes [`examples/stock_price_linear.json`](../examples/stock_price_linear.json). Its coefficients are illustrative only and are not trained on market data, a forecast, or financial advice.
+## Pass-through inference & error behavior
 
-Upload the model in the UI or use the local API. If the server starts with `MODELGUARD_API_KEY`, add the bearer header shown below (the server does not invent or expose a key):
+For authorized, within-limit, valid inputs, `POST /api/predict` validates feature count, exact ordering, and finiteness (`NaN`/`Inf`/boolean rejected with HTTP `422`), then executes the declared linear/logistic or ONNX Runtime graph without modifying inputs or perturbing outputs.
+- **HTTP `401`**: Missing or invalid `Authorization: Bearer ...` token when `MODELGUARD_API_KEY` is set.
+- **HTTP `429`**: Per-client rate limit exceeded (`Retry-After` header included; no fabricated prediction returned).
+- **HTTP `422`**: Input feature length, type, or finiteness error.
+
+Response metadata (`request_id`, `policy_action`, `latency_ms`, `model_id`) is kept separate from `prediction` (and `score` / `probabilities` when the model exposes probability outputs).
+
+## Examples
+
+### 1. Illustrative linear regression fixture
+
+[`examples/stock_price_linear.json`](../examples/stock_price_linear.json) and [`examples/stock_price_linear_parity.json`](../examples/stock_price_linear_parity.json) are illustrative smoke-test fixtures (not market data or financial advice):
 
 ```bash
 export MODELGUARD_API_KEY='your-private-lab-key'
 python server.py
+
 curl -X POST http://localhost:8000/api/model/upload \
   -H "Authorization: Bearer $MODELGUARD_API_KEY" \
-  -H 'Content-Type: application/json' \
+  -H "Content-Type: application/json" \
   --data-binary @examples/stock_price_linear.json
 
 curl -X POST http://localhost:8000/api/predict \
   -H "Authorization: Bearer $MODELGUARD_API_KEY" \
-  -H 'Content-Type: application/json' \
+  -H "Content-Type: application/json" \
   -d '{"features":[150,152,148,50]}'
 ```
 
-A client uses its own feature order as declared by `feature_names`; the endpoint takes `features` in that exact order. `GET /api/model` returns the active model's metadata and its input field order. Do not expose the development server to public networks. It has no production identity provider, TLS termination or distributed rate-limit store.
+### 2. Exporting a scikit-learn model to ONNX & running parity
 
-## Export from a trusted scikit-learn linear pipeline
+Export only a model you own in a trusted Python environment (for example with `skl2onnx.to_onnx`), generate a parity reference file from the original model's predictions, upload the `.onnx` file in the Model Intake UI (or via `POST /api/model/upload` with `Content-Type: application/octet-stream`), and run **Original vs Protected Parity Check** (`POST /api/parity`) with your chosen `rtol`/`atol` (e.g., `1e-5` for float32 ONNX conversions).
 
-Only export a model you trained or have permission to use. Inspect the exact pipeline before exporting. For a `StandardScaler` followed by `LinearRegression` or binary `LogisticRegression`, copy `coef_`, `intercept_`, `mean_` and `scale_` into the corresponding JSON fields. For a model without scaling, use zero means and unit scales. Preserve feature order and target units. For logistic regression, only binary classes are supported. Do not upload the `.pkl` or `.joblib` file; extract its numeric parameters in your trusted Python environment and serialize the safe JSON schema instead.
+```bash
+curl -X POST http://localhost:8000/api/model/upload \
+  -H "Authorization: Bearer $MODELGUARD_API_KEY" \
+  -H "Content-Type: application/octet-stream" \
+  -H "X-Model-Name: My Owned ONNX Model" \
+  -H "X-Model-Task: regression" \
+  -H "X-Feature-Names: f0,f1,f2,f3" \
+  --data-binary @my_model.onnx
+```
 
-This interface does not support neural networks, tree ensembles, custom preprocessing, categorical encoders, multi-class classification, or arbitrary executable model code. Those require a separately reviewed adapter and an explicit parity test against the original local inference function.
+## How parity is measured
 
-## Parity check before use
-
-Before relying on the wrapper, compare a representative set of input rows between the original model in its training environment and `POST /api/predict`. For each row, compare the `prediction` value to the original output within a declared numeric tolerance; for binary classification, compare both predicted class and score. Record the model fingerprint and input order. The current example is a format/integration smoke test, not a real-world model validation suite.
+`POST /api/parity` evaluates each reference row through the exact protected inference function (`_infer_with_active`) and compares against `expected_prediction` (and `expected_score` when provided):
+- **Regression / vector outputs:** passes when `abs(actual - expected) <= atol + rtol * abs(expected)` for every value; reports `max_abs_diff` and `mean_abs_diff`.
+- **Classification outputs:** checks exact label equality (`actual_prediction == expected_prediction`) and, when `expected_score` is provided, numeric tolerance on `score`.
+- Every check returns a unique `parity_run_id`, `model_id`, pass/fail counts, and row-level discrepancies.

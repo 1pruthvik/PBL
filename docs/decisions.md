@@ -1,93 +1,58 @@
-# ModelGuard architecture decision records
+# ModelGuard Architecture Decision Records
 
-These are provisional Phase 1 choices for a safe, reproducible student prototype. They are not claims that the alternatives have been benchmarked in this repository. Revisit after source, licensing, dataset and stack verification.
+**Last Updated:** 2026-12-09  
+**Context:** Continuation of ModelGuard (*Detection and Prevention of Unauthorized AI Model Extraction and Replication*) to support real user-owned model intake, pass-through protection, original-vs-protected parity verification, honest extraction research, and accessible 3D explanation.
 
-## ADR-001 — Start with a local tabular research prototype
+For prior Phase 1 baseline choices (`ADR-001` through `ADR-006`, covering synthetic tabular starting data, Python local backend, attack baselines, and static shell separation), note that the repository subsequently implemented a zero-dependency Python `ThreadingHTTPServer` in [`server.py`](../server.py) and `modelguard.linear.v1` JSON handoff. The records below update and extend those decisions based on verified research in [`research_notes.md`](research_notes.md).
 
-**Status:** Proposed  
-**Context:** The project studies extraction through model predictions. A small tabular model is easier to inspect and exercise than an image-scale model, but conclusions must be scoped to that setting. The supplied brief suggests synthetic classification data and optionally UCI Wine; the blueprint names UCI Student Performance and OULAD.
+---
 
-| Option | Advantages | Costs / risks |
-|---|---|---|
-| Documented synthetic tabular generator | No sensitive records or download; controllable size, class balance and reproducible seeds | Does not establish real-world educational-data validity; generator can make the task unrealistically easy |
-| UCI Student Performance | Directly matches the student-outcome narrative | Small sample size; licensing/metadata and prediction target need authoritative verification; sensitive interpretation risk |
-| OULAD | Larger behavioural-learning context could support more queries | More ingestion and feature-engineering work; license and suitable aggregation/label require verification; risk of leakage and overclaiming |
+## ADR-007 — Dual Safe Model Interchange: Constrained JSON (`modelguard.linear.v1`) + Constrained ONNX Runtime (`modelguard.onnx.v1` / `.onnx`)
 
-**Decision:** Begin with a documented synthetic binary classification dataset and fixed train/validation/test partitions. Keep the dataset interface pluggable. Evaluate a public dataset only after verifying its terms, provenance, target construction and fit for the declared query budget. Do not use real student records.
+- **Status:** Accepted (Implemented)
+- **Context:** Currently [`server.py`](../server.py) supports only `modelguard.linear.v1` JSON (linear regression and binary logistic regression). Common ML models such as tree ensembles (`RandomForest`, `GradientBoosting`, `XGBoost`), multi-class classifiers, and neural networks cannot be expressed as a single linear dot product. Meanwhile, accepting `.pkl`, `.joblib`, `.pt`, or `.skops` files creates arbitrary code execution or Python-environment coupling risks.
+- **Options Considered:**
+  1. **Keep `modelguard.linear.v1` JSON only:** Zero dependencies and minimal attack surface, but excludes trees, ensembles, multi-class models, and neural networks.
+  2. **Add Constrained ONNX Runtime (`onnx` + `onnxruntime` CPU-only) alongside `modelguard.linear.v1`:** Official scikit-learn docs classify ONNX as the most secure serving format without Python object reconstruction. Supports linear, tree/ensemble (`ai.onnx.ml`), multi-class, and neural models exported via `skl2onnx` or PyTorch ONNX export. Mitigates parser/DoS/path-leak risks via strict size cap, `load_external_data=False` + rejecting external tensor data, `onnx.checker.check_model`, domain/opset allowlist (`""`, `"ai.onnx"`, `"ai.onnx.ml"`), `CPUExecutionProvider` only, explicit tensor shape/dtype/finite validation, and companion metadata (`feature_names`, `task`, `output_name`, `class_names`).
+  3. **Use `skops`, `safetensors`, or `pickle`/`joblib`:** `pickle`/`joblib` allow RCE; `skops` reconstructs Python objects and requires manual per-type trust auditing in a matching Python/sklearn version; `safetensors` stores weights without graph semantics.
+- **Decision:** Adopt **Option 2** — preserve `modelguard.linear.v1` JSON AND add **constrained ONNX Runtime (`CPUExecutionProvider`)** for `.onnx` models paired with explicit metadata (either uploaded as a bounded JSON+base64/metadata bundle `modelguard.onnx.v1` or multipart/paired metadata with `.onnx`). Explicitly reject `.pkl`, `.pickle`, `.joblib`, `.cloudpickle`, `.pt`, `.pth`, `.skops`, and ONNX graphs with external data or custom operators.
+- **Consequences & Parity Requirement:**
+  - `onnx` and `onnxruntime` become explicit Python dependencies for ONNX intake; if unavailable, the server should still function cleanly for `modelguard.linear.v1` and clearly report ONNX runtime availability in `/api/model`.
+  - Floating-point conversion (`float64` -> `float32`) in ONNX exports can cause small numerical differences; therefore every supported format must include an original-vs-protected parity test endpoint/workflow with stated tolerances (`rtol`/`atol` for regression/probabilities and exact label match for classification).
 
-**Consequences:** The initial result is a controlled method demonstration, not evidence about real student outcomes. UI and reports must label synthetic data clearly.
+---
 
-## ADR-002 — Python scientific stack for the first backend
+## ADR-008 — Local API Protection: Thread-Safe Per-Client Rate Limiting, Optional Bearer Auth, and Sanitized Telemetry
 
-**Status:** Proposed  
-**Context:** The initial experiment is local, tabular and expected to run on a student machine.
+- **Status:** Accepted (Implemented, updating `ADR-002` to reflect `server.py`)
+- **Context:** [`server.py`](../server.py) uses Python's `ThreadingHTTPServer`, which handles concurrent requests across threads, yet currently mutates `protected_windows` and `protected_stats` without synchronization, does not emit `Retry-After` on `429`, binds `0.0.0.0` by default (`MODELguard_HOST` casing typo), and lacks structured audit telemetry and input-dimension checks for multi-format models.
+- **Options Considered:**
+  1. **Harden the existing stdlib HTTP server:** Add `threading.Lock` around rate-limit state and stats, support `127.0.0.1` default host binding (`MODELGUARD_HOST` env var, keeping local sandbox usability), constant-time `hmac.compare_digest` bearer auth via `MODELGUARD_API_KEY`, configurable `MODELGUARD_RPM` and upload size limits with validation, `Retry-After` header on HTTP `429`, and sanitized in-memory audit events (no raw sensitive feature values logged by default).
+  2. **Rewrite backend in FastAPI + Redis + OAuth2/JWT:** Adds substantial dependencies and external services for a single-user local lab without changing the threat model of local experiments.
+- **Decision:** Adopt **Option 1** — keep the lightweight local Python server (`server.py`, or modularized Python modules under the repo) and harden concurrency, config validation, auth hygiene, HTTP `401`/`413`/`422`/`429` error contracts, and sanitized audit logging.
+- **Consequences:** Clearly document that this is a local development protection wrapper — not production-hardened (no TLS, IdP, key rotation, or distributed rate-limit store across workers). Never return or embed `MODELGUARD_API_KEY` in frontend code or public status endpoints.
 
-| Option | Advantages | Costs / risks |
-|---|---|---|
-| Python + scikit-learn + FastAPI + SQLite + pytest | Direct fit for tabular classifiers, probability APIs and reproducible tests; lightweight local development | Async/background processing and persistence need deliberate design; no claim of production-scale readiness |
-| Python + PyTorch + FastAPI + Postgres/Redis workers | Flexible neural models and scalable job infrastructure | Greater operational/dependency burden than the baseline needs; adds deployment complexity |
-| Next.js/TypeScript full-stack plus separate Python ML service | Strong typed dashboard ecosystem and independent frontend/backend | Two runtimes, more integration and deployment surface; not needed to validate first experiments |
+---
 
-**Decision:** Use Python, scikit-learn, FastAPI, SQLite and pytest for an initial local service. Keep API, experiment runner, detector and UI loosely coupled. Reassess database and job queue only when measured runs require them. Current versions, maintenance and licenses must be checked before dependency pinning.
+## ADR-009 — Benign-Calibrated Query Monitoring Isolated from Protected Pass-Through Inference
 
-**Consequences:** No claim that SQLite is a multi-user production store. Browser code must use relative API paths; the model endpoint is local and must reject non-local target configuration.
+- **Status:** Accepted (Implemented, updating `ADR-004` and `ADR-005`)
+- **Context:** The current extraction simulator (`POST /api/run`) uses a hardcoded strategy lookup (`{"random": 0.24, "adaptive": 0.66, "natural": 0.39}`) rather than measuring actual query statistics calibrated against benign traffic. Meanwhile, the user's protected prediction API (`POST /api/predict`) must remain pass-through (never perturbing or falsifying successful predictions).
+- **Options Considered:**
+  1. **Keep hardcoded strategy-name scoring:** Misleading for research because detection depends on knowing the attack strategy name rather than query behavior.
+  2. **Benign-calibrated statistical baseline (windowed rate + PRADA-inspired nearest-neighbor inter-query distance / dispersion):** Clean-room tabular implementation inspired by Juuti et al. (2019), calibrated on held-out benign traffic sessions to set thresholds for a target false-positive rate (e.g., <= 5% benign FPR), reporting benign FPR, attack recall, and detection delay separately, while isolating extraction runs from the user's deployed model.
+  3. **Output perturbation (`reverse_sigmoid`, `gaussian_noise`, Prediction Poisoning):** Alters model predictions, breaking pass-through fidelity.
+- **Decision:** Adopt **Option 2** for monitoring evaluation and optional non-intrusive telemetry; keep **pass-through** inference on `/api/predict` (HTTP `401`/`422`/`429` on rejection, never fabricated predictions). Keep extraction experiments isolated to the dedicated research model unless the owner explicitly runs an authorized local test.
+- **Consequences:** Explicitly document that adaptive low-rate and natural-distribution attackers can evade distance/rate monitors, and that a monitor alert is a risk signal rather than proof of malicious intent.
 
-## ADR-003 — Establish simple, interpretable attack baselines first
+---
 
-**Status:** Proposed  
-**Context:** The blueprint enumerates many attack strategies, including image-oriented extraction methods and adaptive methods.
+## ADR-010 — Accessible Native Research-Bench UI & Reduced-Motion Three.js Walkthrough
 
-| Option | Advantages | Costs / risks |
-|---|---|---|
-| Random sampling, then uncertainty sampling | Simple reproducible baseline followed by a meaningful adaptive comparison | Not a complete extraction-method taxonomy; uncertainty sampling needs a substitute loop |
-| Jacobian augmentation / image-library attacks | Relevant literature lineage and potentially query-efficient | Representation-specific; image implementations may not apply to tabular features |
-| Equation-solving against restricted linear models | Demonstrates a strong restricted threat model and output leakage | Model-family-specific; can dominate results if compared as a generic attack |
-
-**Decision:** Implement random queries first and uncertainty sampling after the substitute loop is testable. Treat equation-solving only as a clearly separated restricted-model experiment. Defer Jacobian/image attacks until a compatible tabular method is justified and independently tested.
-
-**Consequences:** Early claims will be limited to these baselines and their attacker knowledge. All extraction experiments remain against the project-owned API.
-
-## ADR-004 — Build detection from benign-calibrated transparent baselines
-
-**Status:** Proposed  
-**Context:** PRADA, anomaly detection and a combined score are proposed in the blueprint, but detector success depends on traffic and threshold calibration.
-
-| Option | Advantages | Costs / risks |
-|---|---|---|
-| Request-rate / window heuristics | Transparent, cheap, easy to test | Weak against slow-and-low traffic; limited behavioural signal |
-| PRADA-style inter-query distance statistic | Literature-grounded baseline | Statistical assumptions and minimum sample requirements; sensitive to query distribution |
-| Isolation Forest or combined supervised score | Can combine multiple signals | Requires representative validation data; explanation and threshold leakage concerns; overfit risk |
-
-**Decision:** Start with interpretable rate and input-diversity features, then compare a PRADA-style statistic only after implementing a documented benign traffic generator. Calibrate thresholds on benign validation sessions and report false positives and detection delay. Keep any learned detector as a later, separately evaluated baseline.
-
-**Consequences:** A monitor is a risk signal, not proof of intent. No fixed threshold should be presented as universal.
-
-## ADR-005 — Layer controls; do not claim universal prevention
-
-**Status:** Proposed  
-**Context:** Rate limits, response shaping, active perturbation and watermarking have distinct roles and utility costs.
-
-| Option | Role | Cost / limitation |
-|---|---|---|
-| Request quotas / token bucket | Limit volume and pace | A patient or distributed client may still collect outputs |
-| Reduce output precision | Reduce one information channel | May reduce utility; hard labels may still enable imitation |
-| Active/deceptive response shaping | Interfere with extraction | Higher complexity and risk of incorrect benign responses |
-| Watermark/fingerprint | Support ownership evidence | Not prevention; verification power and false claims require statistical testing |
-
-**Decision:** First measure quotas and label-versus-probability outputs. Add risk-adaptive response changes only after utility tests exist. Defer deceptive outputs and watermarking until verification methodology and independent-model null distributions are designed.
-
-**Consequences:** Report remaining attack success and benign utility, and describe watermarking separately from prevention.
-
-## ADR-006 — Research website and backend are separate milestones
-
-**Status:** Proposed  
-**Context:** The repository currently has a responsive static dashboard prototype and a literature brief, but not a trained-model service. The supplied target stack proposes a Next.js application; the existing site requires no build step.
-
-| Option | Advantages | Costs / risks |
-|---|---|---|
-| Keep static HTML/CSS/JS for a research-hub shell | Immediately runnable, small footprint, no build tooling | Not suitable for typed complex application state or live experiment workflows without API work |
-| Next.js + TypeScript + component/chart libraries | Strong route and component structure for a larger dashboard | Adds runtime, dependency and build complexity; should follow API/schema decisions |
-
-**Decision:** Keep the existing static prototype as an explicitly illustrative interface until the API contract and experiment schema are reviewed. Do not present its simulated values as measured research results. Adopt a framework only when moving beyond this shell.
-
-**Consequences:** The existing dashboard's numbers/estimates are not persisted experiment outputs. The later real dashboard must source metrics from run records with IDs and must remove illustrative metrics from research-result views.
+- **Status:** Accepted (Implemented, updating `ADR-006` and `docs/uiux-research.md`)
+- **Context:** The repository has a distinctive editorial research-bench UI (`index.html`, `styles.css`, `app.js`) and a bundled Three.js protection walkthrough (`protection.html`, `protection-scene.js`, `vendor/protection-scene.bundle.js`).
+- **Options Considered:**
+  1. **Enhance existing native HTML/CSS/JS + Three.js bundle:** Add parity comparison UI (original vs protected outputs + tolerances + run ID), explicit model metadata (format, feature order, output schema, auth/rate-limit state), `prefers-reduced-motion` support + animation toggle in Three.js, WebGL unavailable fallback, non-3D textual walkthrough parity, keyboard navigation, and visible `:focus-visible` states.
+  2. **Migrate UI to React/Next.js + component framework:** High rewrite cost, adds Node runtime coupling, and risks losing the cohesive research-bench design.
+- **Decision:** Adopt **Option 1** — keep the native static frontend + local Three.js bundle, ensuring every displayed metric, request-path step, and parity result reflects real implemented behavior.
+- **Consequences:** After editing `protection-scene.js`, rebuild `vendor/protection-scene.bundle.js` via `npm run build:3d` and verify accessibility (keyboard navigation, reduced motion, contrast, and no-WebGL fallback).
