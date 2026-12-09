@@ -1,6 +1,6 @@
 """Local-only ModelGuard lab. Pure-Python synthetic-data logistic regression + protected demo API."""
 from __future__ import annotations
-import json, math, random, time, uuid
+import json, math, random, time, uuid, hashlib, os, hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -36,7 +36,74 @@ def prob(w,x): return sigmoid(w[0]+sum(a*b for a,b in zip(w[1:],x)))
 
 def predict(w,x): return int(prob(w,x)>=.5)
 
+# Safe model interchange: coefficients only, never executable pickle/joblib artifacts.
+INSTANCE_DIR=ROOT/"instance"
+MODEL_FILE=INSTANCE_DIR/"deployed_model.json"
+MODEL_MAX_BYTES=1_000_000
+API_KEY=os.environ.get("MODELGUARD_API_KEY","")
+
+def validate_model(spec):
+    if not isinstance(spec,dict) or spec.get("format")!="modelguard.linear.v1":
+        raise ValueError("Unsupported model file. Expected the ModelGuard linear.v1 JSON format; pickle/joblib uploads are intentionally rejected.")
+    task=spec.get("task")
+    if task not in ("regression","binary_classification"):
+        raise ValueError("task must be regression or binary_classification")
+    names=spec.get("feature_names");weights=spec.get("coefficients")
+    if not isinstance(names,list) or not names or len(names)>128 or any(not isinstance(n,str) or not n.strip() or len(n)>64 for n in names) or len(set(names))!=len(names):
+        raise ValueError("feature_names must contain 1–128 unique, non-empty names")
+    if not isinstance(weights,list) or len(weights)!=len(names): raise ValueError("coefficients must have one number per feature")
+    intercept=spec.get("intercept",0.0)
+    means=spec.get("feature_means",[0.0]*len(names));scales=spec.get("feature_scales",[1.0]*len(names))
+    vectors=[weights,means,scales]
+    if any(not isinstance(vec,list) or len(vec)!=len(names) for vec in vectors): raise ValueError("coefficients, feature_means, and feature_scales must match feature count")
+    values=[intercept]+[v for vec in vectors for v in vec]
+    if any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or abs(v)>1e12 for v in values): raise ValueError("model numeric values must be finite and within +/-1e12")
+    if any(v<=0 for v in scales): raise ValueError("feature_scales must be positive")
+    name=spec.get("name","Uploaded linear model")
+    if not isinstance(name,str) or not name.strip() or len(name)>120: raise ValueError("name must be a non-empty string up to 120 characters")
+    output=spec.get("output_name","prediction")
+    if not isinstance(output,str) or not output.strip() or len(output)>64: raise ValueError("output_name must be a non-empty string up to 64 characters")
+    example=spec.get("example_input",means)
+    if not isinstance(example,list) or len(example)!=len(names) or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) for v in example):raise ValueError("example_input must contain one finite number per feature")
+    clean={"format":"modelguard.linear.v1","name":name.strip(),"task":task,"output_name":output.strip(),"feature_names":names,"coefficients":[float(v) for v in weights],"intercept":float(intercept),"feature_means":[float(v) for v in means],"feature_scales":[float(v) for v in scales],"example_input":[float(v) for v in example]}
+    clean["model_id"]=hashlib.sha256(json.dumps(clean,sort_keys=True,separators=(",",":")).encode()).hexdigest()[:12]
+    return clean
+
+def evaluate_uploaded(spec,values):
+    if not isinstance(values,list) or len(values)!=len(spec["feature_names"]): raise ValueError(f"features must contain exactly {len(spec['feature_names'])} values in the model's declared feature order")
+    if any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) for v in values): raise ValueError("feature values must be finite numbers")
+    scaled=[(float(v)-m)/s for v,m,s in zip(values,spec["feature_means"],spec["feature_scales"])]
+    raw=spec["intercept"]+sum(w*x for w,x in zip(spec["coefficients"],scaled))
+    if spec["task"]=="binary_classification":
+        score=sigmoid(raw)
+        return {"prediction":int(score>=.5),"score":score}
+    return {"prediction":raw}
+
+def model_summary(spec):
+    return {**{k:spec[k] for k in ("format","name","task","output_name","feature_names","model_id")},"input_defaults":spec.get("example_input",spec.get("feature_means",[0.0]*len(spec["feature_names"]))) }
+
+def rate_check(client):
+    now=time.monotonic();entry=protected_windows.get(client)
+    if not entry or now-entry["started"]>=60:
+        entry={"started":now,"count":0};protected_windows[client]=entry
+    if state["policy"]["rate_limit"] and entry["count"]>=protected_rpm:
+        protected_stats["blocked"]+=1
+        return False
+    entry["count"]+=1;protected_stats["requests"]+=1
+    if len(protected_windows)>2048:
+        for key,value in list(protected_windows.items()):
+            if now-value["started"]>=60:protected_windows.pop(key,None)
+    return True
+
 train=make_rows(900,SEED); holdout=make_rows(500,SEED+1); teacher=fit(train)
+default_model={"format":"modelguard.local.teacher.v1","name":"Synthetic student-outcome · Logistic Regression","task":"binary_classification","output_name":"prediction","feature_names":FEATURES,"coefficients":teacher[1:],"intercept":teacher[0],"feature_means":[0.0]*len(FEATURES),"feature_scales":[1.0]*len(FEATURES),"example_input":[0.5]*len(FEATURES),"model_id":"local-teacher"}
+active_model=default_model
+if MODEL_FILE.exists():
+    try: active_model=validate_model(json.loads(MODEL_FILE.read_text()))
+    except Exception: active_model=default_model
+protected_stats={"requests":0,"blocked":0,"alerts":0,"last_request":None}
+protected_rpm=max(1,min(600,int(os.environ.get("MODELGUARD_RPM","120"))))
+protected_windows={}
 teacher_acc=sum(predict(teacher,x)==y for x,y in holdout)/len(holdout)
 state={"run_id":None,"queries":0,"flags":0,"fidelity":None,"events":[],"policy":{"rate_limit":True,"pattern_detect":True,"confidence":False},"teacher_accuracy":teacher_acc,"model":"Synthetic student-outcome · Logistic Regression","trained_on":len(train)}
 
@@ -90,6 +157,8 @@ class Handler(BaseHTTPRequestHandler):
         path=urlparse(self.path).path
         if path=="/api/state":
             self.send(200,{**state,"teacher_accuracy":round(teacher_acc*100,1),"feature_names":FEATURES,"trained_on":len(train),"holdout_size":len(holdout),"api":"local-only"});return
+        if path=="/api/model":
+            self.send(200,{"model":model_summary(active_model),"is_uploaded":active_model is not default_model,"protection":{"rate_limit_enabled":state["policy"]["rate_limit"],"requests_per_minute":protected_rpm,"pass_through":True,"auth_required":bool(API_KEY),"stats":protected_stats}});return
         if path=="/api/health": self.send(200,{"ok":True,"scope":"local-owned-model"});return
         target=(ROOT / ("index.html" if path=="/" else path.lstrip("/"))).resolve()
         if ROOT not in target.parents and target!=ROOT: self.send(403,{"error":"forbidden"});return
@@ -97,9 +166,35 @@ class Handler(BaseHTTPRequestHandler):
         mime="text/html; charset=utf-8" if target.suffix==".html" else "text/css; charset=utf-8" if target.suffix==".css" else "application/javascript; charset=utf-8" if target.suffix==".js" else "application/octet-stream"
         self.send(200,target.read_bytes(),mime)
     def do_POST(self):
+        global active_model
         path=urlparse(self.path).path
-        try: data=json.loads(self.rfile.read(int(self.headers.get("Content-Length",0)) or 0) or b"{}")
+        try:
+            length=int(self.headers.get("Content-Length",0))
+            if length>MODEL_MAX_BYTES:self.send(413,{"error":"JSON model or request exceeds the 1 MB limit"});return
+            data=json.loads(self.rfile.read(length) or b"{}")
         except Exception: self.send(400,{"error":"invalid JSON"});return
+        if API_KEY and path in ("/api/model/upload","/api/model/reset","/api/predict"):
+            supplied=self.headers.get("Authorization","")
+            supplied=supplied[7:] if supplied.startswith("Bearer ") else ""
+            if not hmac.compare_digest(supplied,API_KEY):self.send(401,{"error":"valid ModelGuard bearer key required"});return
+        if path=="/api/model/reset":
+            try:
+                if MODEL_FILE.exists():MODEL_FILE.unlink()
+                active_model=default_model
+                self.send(200,{"ok":True,"model":model_summary(active_model)})
+            except OSError as exc:self.send(500,{"error":str(exc)})
+            return
+        if path=="/api/model/upload":
+            try:
+                uploaded=validate_model(data)
+                INSTANCE_DIR.mkdir(parents=True,exist_ok=True)
+                temp_file=MODEL_FILE.with_suffix(".tmp")
+                temp_file.write_text(json.dumps(uploaded,indent=2)+chr(10),encoding="utf-8")
+                os.replace(temp_file,MODEL_FILE)
+                active_model=uploaded
+                self.send(200,{"ok":True,"model":model_summary(active_model),"is_uploaded":True})
+            except (ValueError,OSError) as exc:self.send(422,{"error":str(exc)})
+            return
         if path=="/api/run":
             out=run_attack(data.get("strategy"),data.get("budget",500),data.get("substitute","logistic regression"));self.send(429 if "error" in out else 200,out);return
         if path=="/api/policy":
@@ -108,10 +203,24 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200,{"policy":state["policy"]});return
         if path=="/api/reset": reset();self.send(200,{"ok":True});return
         if path=="/api/predict":
-            x=data.get("features")
-            if not isinstance(x,list) or len(x)!=4 or any(not isinstance(v,(int,float)) or not 0<=v<=1 for v in x): self.send(422,{"error":"features must be four numeric values between 0 and 1"});return
-            p=prob(teacher,x);out={"label":"Likely to perform well" if p>=.5 else "May need support","model":"student-outcome-logistic-regression"}
-            if state["policy"]["confidence"]:out["confidence"]=round(p if p>=.5 else 1-p,4)
+            client=self.client_address[0] if self.client_address else "local-client"
+            request_id=str(uuid.uuid4())[:12]
+            if not rate_check(client):
+                self.send(429,{"error":"Protected model API rate limit reached. The model output has not been altered.","request_id":request_id,"policy_action":"throttled"});return
+            started=time.perf_counter();x=data.get("features")
+            try:
+                if active_model is default_model:
+                    if not isinstance(x,list) or len(x)!=4 or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not 0<=v<=1 for v in x):raise ValueError("features must be four numeric values between 0 and 1")
+                    p=prob(teacher,x);out={"label":"Likely to perform well" if p>=.5 else "May need support","model":"student-outcome-logistic-regression"}
+                    if state["policy"]["confidence"]:out["confidence"]=round(p if p>=.5 else 1-p,4)
+                else:
+                    prediction=evaluate_uploaded(active_model,x)
+                    # Pass-through policy: preserve the uploaded model's raw inference result.
+                    out={**prediction,"model":active_model["name"],"model_id":active_model["model_id"],"output_name":active_model["output_name"]}
+            except ValueError as exc:self.send(422,{"error":str(exc),"request_id":request_id});return
+            latency=round((time.perf_counter()-started)*1000,3)
+            protected_stats["last_request"]={"request_id":request_id,"latency_ms":latency,"policy_action":"pass_through","model_id":active_model["model_id"]}
+            out.update({"request_id":request_id,"policy_action":"pass_through","latency_ms":latency})
             self.send(200,out);return
         self.send(404,{"error":"not found"})
 

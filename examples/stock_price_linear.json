@@ -1,0 +1,12 @@
+{
+  "format": "modelguard.linear.v1",
+  "name": "Example next-close regressor (illustrative)",
+  "task": "regression",
+  "output_name": "next_close_price",
+  "feature_names": ["open_price", "high_price", "low_price", "volume_millions"],
+  "coefficients": [0.55, 0.30, 0.15, 0.002],
+  "intercept": 0.0,
+  "feature_means": [0.0, 0.0, 0.0, 0.0],
+  "feature_scales": [1.0, 1.0, 1.0, 1.0],
+  "example_input": [150.0, 152.0, 148.0, 50.0]
+}
