@@ -1,0 +1,1 @@
+{"name":"modelguard-local-lab","private":true,"version":"0.1.0","type":"module","scripts":{"build:3d":"esbuild protection-scene.js --bundle --format=esm --outfile=vendor/protection-scene.bundle.js --minify --legal-comments=inline"},"dependencies":{"three":"^0.180.0"},"devDependencies":{"esbuild":"^0.25.0"}}
