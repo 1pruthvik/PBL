@@ -3,7 +3,9 @@
 ## What is implemented
 
 - Locally trained binary logistic-regression teacher using a deterministic, generated four-feature dataset. No downloaded or real student records.
-- A local prediction endpoint. Inputs are constrained to four numeric feature values in `[0, 1]`; probability is omitted by default.
+- A local prediction endpoint for the built-in synthetic teacher plus Model Intake for safe `modelguard.linear.v1` JSON artifacts. The handoff supports numeric linear regression and binary logistic regression with optional standardization; it never loads executable pickle/joblib files. Uploaded coefficients are persisted under ignored local `instance/` storage and can be restored to the demo model.
+- Successful uploaded-model inference is pass-through: input values are validated and passed to the same declared linear/logistic function; prediction numbers are not perturbed. A per-client process-local request cap throttles over-limit requests instead of returning altered predictions. Optional bearer-key enforcement is enabled by `MODELGUARD_API_KEY` for upload, reset and inference routes.
+- The stock-price JSON is a hand-written illustrative model for testing integration, not a trained forecasting model and not financial advice. Arbitrary PyTorch, tree, XGBoost, ONNX, custom preprocessing and multi-class artifacts remain unsupported.
 - A separate logistic-regression substitute fit from the teacher's API labels, evaluated against the same fixed held-out set used for teacher evaluation. This is a demonstration; future research should separate evaluation populations more carefully and add multiple seeds.
 - The website runs attacks against only the local teacher and displays the run ID, query count, teacher accuracy, substitute accuracy and teacher agreement returned by the API.
 - Toggleable confidence exposure, a simple session query cap and a simple query-strategy monitor. The monitor is deliberately a baseline and does not establish malicious intent or prevent all extraction.
@@ -20,6 +22,6 @@ Before adopting code from any external project, verify its current license, supp
 - Generated data is fictional and is not evidence about student achievement.
 - A single deterministic synthetic dataset, model family and random seed cannot support broad claims about real systems.
 - The current detector is a simple heuristic—not PRADA, an Isolation Forest, a calibrated risk model, or a measured low-FPR production detector.
-- The session quota is process-local and not a secure multi-tenant rate limiter. There is no authentication, persistence, distributed coordination or internet deployment hardening.
+- Uploaded-model storage is local and durable, but the request limiter is process-local and not a secure multi-tenant/distributed limiter. Bearer-key auth is optional and operator-configured; the project has no identity provider, TLS configuration, key rotation, abuse-resistant audit store or internet deployment hardening.
 - Confidence suppression, rate limits and monitoring can raise extraction costs, but do not make model extraction impossible.
 - No watermark, deceptive output defense, probability calibration study, robust benign workload, benchmark comparison or production security review is implemented.
