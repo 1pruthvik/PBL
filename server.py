@@ -1,9 +1,9 @@
 """Local-only ModelGuard lab. Pure-Python synthetic-data logistic regression + protected demo API."""
 from __future__ import annotations
-import json, math, random, time, uuid, hashlib, os, hmac
+import json, math, random, time, uuid, hashlib, os, hmac, http.client, secrets, threading, ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 FEATURES = ["attendance", "practice", "prior_score", "sleep_hours"]
@@ -40,7 +40,27 @@ def predict(w,x): return int(prob(w,x)>=.5)
 INSTANCE_DIR=ROOT/"instance"
 MODEL_FILE=INSTANCE_DIR/"deployed_model.json"
 MODEL_MAX_BYTES=1_000_000
+MAX_REQUEST_BYTES=max(10_000,min(20_000_000,int(os.environ.get("MODELGUARD_MAX_REQUEST_BYTES","5000000"))))
+MAX_RESPONSE_BYTES=max(10_000,min(50_000_000,int(os.environ.get("MODELGUARD_MAX_RESPONSE_BYTES","20000000"))))
 API_KEY=os.environ.get("MODELGUARD_API_KEY","")
+SERVER_PORT=int(os.environ.get("PORT","8000"))
+if not 1<=SERVER_PORT<=65535: raise ValueError("PORT must be between 1 and 65535")
+UPSTREAM_RAW=os.environ.get("MODELGUARD_UPSTREAM_URL","").strip()
+UPSTREAM_IS_MOCK=not UPSTREAM_RAW
+UPSTREAM_URL=UPSTREAM_RAW or f"http://127.0.0.1:{SERVER_PORT}/api/mock-upstream"
+UPSTREAM_PARTS=urlsplit(UPSTREAM_URL)
+if UPSTREAM_PARTS.scheme not in ("http","https") or not UPSTREAM_PARTS.hostname or UPSTREAM_PARTS.username or UPSTREAM_PARTS.password or UPSTREAM_PARTS.fragment:
+    raise ValueError("MODELGUARD_UPSTREAM_URL must be an HTTP(S) URL without credentials or fragment")
+ALLOWED_UPSTREAM_HOSTS={h.strip().lower() for h in os.environ.get("MODELGUARD_UPSTREAM_HOSTS","127.0.0.1,localhost,::1").split(",") if h.strip()}
+if UPSTREAM_PARTS.hostname.lower() not in ALLOWED_UPSTREAM_HOSTS:
+    raise ValueError("Configured upstream host is not in MODELGUARD_UPSTREAM_HOSTS; only owner-authorized upstream hosts may be used")
+try:UPSTREAM_IS_LOOPBACK=ipaddress.ip_address(UPSTREAM_PARTS.hostname).is_loopback
+except ValueError:UPSTREAM_IS_LOOPBACK=UPSTREAM_PARTS.hostname.lower() in ("localhost",)
+if UPSTREAM_PARTS.scheme=="http" and not UPSTREAM_IS_LOOPBACK:raise ValueError("Non-loopback upstream APIs must use HTTPS")
+UPSTREAM_TIMEOUT=float(os.environ.get("MODELGUARD_UPSTREAM_TIMEOUT","10"))
+if not 1<=UPSTREAM_TIMEOUT<=120: raise ValueError("MODELGUARD_UPSTREAM_TIMEOUT must be from 1 to 120 seconds")
+UPSTREAM_TOKEN=os.environ.get("MODELGUARD_UPSTREAM_TOKEN","")
+MOCK_UPSTREAM_SECRET=secrets.token_urlsafe(32)
 
 def validate_model(spec):
     if not isinstance(spec,dict) or spec.get("format")!="modelguard.linear.v1":
@@ -82,18 +102,45 @@ def evaluate_uploaded(spec,values):
 def model_summary(spec):
     return {**{k:spec[k] for k in ("format","name","task","output_name","feature_names","model_id")},"input_defaults":spec.get("example_input",spec.get("feature_means",[0.0]*len(spec["feature_names"]))) }
 
+protected_lock=threading.Lock()
 def rate_check(client):
-    now=time.monotonic();entry=protected_windows.get(client)
-    if not entry or now-entry["started"]>=60:
-        entry={"started":now,"count":0};protected_windows[client]=entry
-    if state["policy"]["rate_limit"] and entry["count"]>=protected_rpm:
-        protected_stats["blocked"]+=1
-        return False
-    entry["count"]+=1;protected_stats["requests"]+=1
-    if len(protected_windows)>2048:
-        for key,value in list(protected_windows.items()):
-            if now-value["started"]>=60:protected_windows.pop(key,None)
-    return True
+    now=time.monotonic()
+    with protected_lock:
+        entry=protected_windows.get(client)
+        if not entry or now-entry["started"]>=60:
+            entry={"started":now,"count":0};protected_windows[client]=entry
+        if state["policy"]["rate_limit"] and entry["count"]>=protected_rpm:
+            protected_stats["blocked"]+=1
+            return False
+        entry["count"]+=1;protected_stats["requests"]+=1
+        if len(protected_windows)>2048:
+            for key,value in list(protected_windows.items()):
+                if now-value["started"]>=60:protected_windows.pop(key,None)
+        return True
+
+def upstream_request(raw_body, internal_mock=False):
+    """Forward a JSON request to an explicitly allow-listed owner-controlled model API."""
+    parts=UPSTREAM_PARTS;port=parts.port or (443 if parts.scheme=="https" else 80)
+    target=(parts.path or "/")+(f"?{parts.query}" if parts.query else "")
+    headers={"Content-Type":"application/json","Accept":"application/json","Content-Length":str(len(raw_body))}
+    if UPSTREAM_TOKEN:headers["Authorization"]=f"Bearer {UPSTREAM_TOKEN}"
+    if internal_mock:headers["X-ModelGuard-Internal"]=MOCK_UPSTREAM_SECRET
+    conn=(http.client.HTTPSConnection(parts.hostname,port,timeout=UPSTREAM_TIMEOUT) if parts.scheme=="https" else http.client.HTTPConnection(parts.hostname,port,timeout=UPSTREAM_TIMEOUT))
+    started=time.perf_counter()
+    try:
+        conn.request("POST",target,body=raw_body,headers=headers)
+        response=conn.getresponse()
+        if response.status in (301,302,303,307,308):
+            response.read(4096);return 502,{"Content-Type":"application/json"},json.dumps({"error":"Upstream redirects are disabled by the gateway"}).encode(),(time.perf_counter()-started)*1000
+        if response.length is not None and response.length>MAX_RESPONSE_BYTES:
+            response.read(4096);return 502,{"Content-Type":"application/json"},json.dumps({"error":"Upstream response exceeds configured gateway size limit"}).encode(),(time.perf_counter()-started)*1000
+        body=response.read(MAX_RESPONSE_BYTES+1)
+        if len(body)>MAX_RESPONSE_BYTES:return 502,{"Content-Type":"application/json"},json.dumps({"error":"Upstream response exceeds configured gateway size limit"}).encode(),(time.perf_counter()-started)*1000
+        out_headers={"Content-Type":response.getheader("Content-Type","application/json")}
+        retry_after=response.getheader("Retry-After")
+        if retry_after and retry_after.isdigit():out_headers["Retry-After"]=retry_after
+        return response.status,out_headers,body,(time.perf_counter()-started)*1000
+    finally:conn.close()
 
 train=make_rows(900,SEED); holdout=make_rows(500,SEED+1); teacher=fit(train)
 default_model={"format":"modelguard.local.teacher.v1","name":"Synthetic student-outcome · Logistic Regression","task":"binary_classification","output_name":"prediction","feature_names":FEATURES,"coefficients":teacher[1:],"intercept":teacher[0],"feature_means":[0.0]*len(FEATURES),"feature_scales":[1.0]*len(FEATURES),"example_input":[0.5]*len(FEATURES),"model_id":"local-teacher"}
@@ -150,15 +197,19 @@ def run_attack(strategy,budget,subtype):
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_): pass
-    def send(self, code, obj, mime="application/json"):
+    def send(self, code, obj, mime="application/json", extra_headers=None):
         b=obj if isinstance(obj,bytes) else (json.dumps(obj).encode() if mime=="application/json" else obj.encode())
-        self.send_response(code);self.send_header("Content-Type",mime);self.send_header("Content-Length",str(len(b)));self.send_header("Cache-Control","no-store");self.end_headers();self.wfile.write(b)
+        self.send_response(code);self.send_header("Content-Type",mime);self.send_header("Content-Length",str(len(b)));self.send_header("Cache-Control","no-store")
+        for key,value in (extra_headers or {}).items():self.send_header(key,value)
+        self.end_headers();self.wfile.write(b)
     def do_GET(self):
         path=urlparse(self.path).path
         if path=="/api/state":
             self.send(200,{**state,"teacher_accuracy":round(teacher_acc*100,1),"feature_names":FEATURES,"trained_on":len(train),"holdout_size":len(holdout),"api":"local-only"});return
         if path=="/api/model":
             self.send(200,{"model":model_summary(active_model),"is_uploaded":active_model is not default_model,"protection":{"rate_limit_enabled":state["policy"]["rate_limit"],"requests_per_minute":protected_rpm,"pass_through":True,"auth_required":bool(API_KEY),"stats":protected_stats}});return
+        if path=="/api/gateway/status":
+            self.send(200,{"enabled":True,"upstream_mode":"local mock model API" if UPSTREAM_IS_MOCK else "owner-configured allow-listed API","pass_through":True,"auth_required":bool(API_KEY),"rate_limit_rpm":protected_rpm,"request_limit_bytes":MAX_REQUEST_BYTES,"response_limit_bytes":MAX_RESPONSE_BYTES,"streaming":False});return
         if path=="/api/health": self.send(200,{"ok":True,"scope":"local-owned-model"});return
         target=(ROOT / ("index.html" if path=="/" else path.lstrip("/"))).resolve()
         if ROOT not in target.parents and target!=ROOT: self.send(403,{"error":"forbidden"});return
@@ -170,10 +221,12 @@ class Handler(BaseHTTPRequestHandler):
         path=urlparse(self.path).path
         try:
             length=int(self.headers.get("Content-Length",0))
-            if length>MODEL_MAX_BYTES:self.send(413,{"error":"JSON model or request exceeds the 1 MB limit"});return
-            data=json.loads(self.rfile.read(length) or b"{}")
+            allowed_size=MAX_REQUEST_BYTES if path=="/gateway/predict" else MODEL_MAX_BYTES
+            if length<0 or length>allowed_size:self.send(413,{"error":f"Request exceeds configured {allowed_size}-byte limit"});return
+            raw_body=self.rfile.read(length)
+            data=json.loads(raw_body or b"{}")
         except Exception: self.send(400,{"error":"invalid JSON"});return
-        if API_KEY and path in ("/api/model/upload","/api/model/reset","/api/predict"):
+        if API_KEY and path in ("/api/model/upload","/api/model/reset","/api/predict","/gateway/predict"):
             supplied=self.headers.get("Authorization","")
             supplied=supplied[7:] if supplied.startswith("Bearer ") else ""
             if not hmac.compare_digest(supplied,API_KEY):self.send(401,{"error":"valid ModelGuard bearer key required"});return
@@ -195,6 +248,33 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200,{"ok":True,"model":model_summary(active_model),"is_uploaded":True})
             except (ValueError,OSError) as exc:self.send(422,{"error":str(exc)})
             return
+        if path=="/api/mock-upstream":
+            supplied=self.headers.get("X-ModelGuard-Internal","")
+            if not UPSTREAM_IS_MOCK or not hmac.compare_digest(supplied,MOCK_UPSTREAM_SECRET):self.send(403,{"error":"not a public model endpoint"});return
+            features=data.get("features") if isinstance(data,dict) else None
+            try:
+                if active_model is default_model:
+                    if not isinstance(features,list) or len(features)!=len(FEATURES) or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not 0<=v<=1 for v in features):raise ValueError("features must be four finite values in [0, 1]")
+                    p=prob(teacher,features);upstream_output={"label":"Likely to perform well" if p>=.5 else "May need support"}
+                else:upstream_output=evaluate_uploaded(active_model,features)
+            except ValueError as exc:self.send(422,{"error":str(exc)});return
+            self.send(200,upstream_output);return
+        if path=="/gateway/predict":
+            if not isinstance(data,dict):self.send(422,{"error":"gateway request body must be a JSON object"});return
+            client=self.client_address[0] if self.client_address else "local-client"
+            request_id=str(uuid.uuid4())[:12]
+            if not rate_check(client):
+                self.send(429,{"error":"ModelGuard request limit reached; no upstream request was sent","request_id":request_id,"policy_action":"throttled"},extra_headers={"Retry-After":"60","X-ModelGuard-Request-ID":request_id,"X-ModelGuard-Policy":"throttled"});return
+            started=time.perf_counter()
+            try:status,headers,body,upstream_ms=upstream_request(raw_body,internal_mock=UPSTREAM_IS_MOCK)
+            except (OSError,http.client.HTTPException,TimeoutError) as exc:
+                protected_stats["alerts"]+=1
+                self.send(502,{"error":"Configured model upstream is unavailable","request_id":request_id,"policy_action":"upstream_error"},extra_headers={"X-ModelGuard-Request-ID":request_id});return
+            latency=round((time.perf_counter()-started)*1000,3)
+            with protected_lock:
+                protected_stats["last_request"]={"request_id":request_id,"latency_ms":latency,"upstream_latency_ms":round(upstream_ms,3),"status":status,"policy_action":"pass_through" if 200<=status<300 else "upstream_status","client":client}
+            extra={"X-ModelGuard-Request-ID":request_id,"X-ModelGuard-Policy":"pass-through"}
+            self.send(status,body,headers.get("Content-Type","application/json"),extra_headers=extra);return
         if path=="/api/run":
             out=run_attack(data.get("strategy"),data.get("budget",500),data.get("substitute","logistic regression"));self.send(429 if "error" in out else 200,out);return
         if path=="/api/policy":
@@ -226,6 +306,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__=="__main__":
     from os import environ
-    host=environ.get("MODELguard_HOST","0.0.0.0");port=int(environ.get("PORT","8000"))
+    host=environ.get("MODELGUARD_HOST","0.0.0.0");port=SERVER_PORT
     print(f"ModelGuard local lab ready on {host}:{port}; synthetic logistic model trained. Health: /api/health",flush=True)
     ThreadingHTTPServer((host,port),Handler).serve_forever()

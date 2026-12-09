@@ -22,7 +22,19 @@ Available local endpoints include `GET /api/model`, `POST /api/model/upload`, `P
 
 `POST /api/predict` accepts the uploaded model's feature array in the declared order. For successful requests the inference values are passed through unchanged; the protection layer adds a per-client request cap (configurable with `MODELGUARD_RPM`, default 120 requests/minute), input validation, request IDs and basic latency telemetry. If the cap is exceeded, requests are throttled rather than returning fabricated predictions. Set `MODELGUARD_API_KEY` in the server environment to require a bearer key for upload, reset and inference; paste it into the Model Intake key field for browser use. Without the environment variable, local API calls are unauthenticated for easier classroom demos. The demo has no production identity provider or multi-instance limiter and does not guarantee prevention of model extraction. Keep it private to a trusted lab; do not expose it to the public internet.
 
-**Ethics:** all experiments must target this project’s own locally trained model or an explicitly authorized environment. Do not use third-party prediction APIs or real student records. Synthetic results must not be presented as evidence about actual students.
+## API gateway mode for large owner-hosted models
+
+Large production models should remain in their existing inference runtime; ModelGuard should sit in front of the model owner's API, not upload multi-gigabyte weights into this demo process. `POST /gateway/predict` forwards the original JSON request bytes to an explicitly configured upstream and returns the upstream response body unchanged on success. ModelGuard adds access control, per-client request throttling, request IDs and sanitized latency/status telemetry. It never edits a successful prediction. The built-in upstream is a loopback-only mock that calls the active local demo model.
+
+Configuration:
+- `MODELGUARD_UPSTREAM_URL`: owner's authorized JSON prediction endpoint. If unset, the internal loopback demo is used.
+- `MODELGUARD_UPSTREAM_HOSTS`: comma-separated exact hostname allowlist; defaults to loopback names. Remote owner endpoints must use HTTPS and be deliberately allowlisted.
+- `MODELGUARD_UPSTREAM_TOKEN`: optional server-side bearer secret sent to the upstream; never exposed to the browser or logs.
+- `MODELGUARD_UPSTREAM_TIMEOUT`, `MODELGUARD_MAX_REQUEST_BYTES`, `MODELGUARD_MAX_RESPONSE_BYTES`: limits for the blocking JSON proxy. Streaming/SSE and binary multipart APIs are not supported yet.
+
+The upstream must be an API the operator owns or is explicitly authorized to use. This gateway is not a way to wrap or query arbitrary third-party services. Configure `MODELGUARD_API_KEY` for client authentication and use TLS at the deployment edge. The built-in gateway is synchronous and single-process; validate throughput and concurrency under the owner's own infrastructure before deployment.
+
+**Ethics:** all extraction experiments must target this project's own local model or an explicitly authorized environment. Do not use third-party prediction APIs or real student records. Synthetic results must not be presented as evidence about actual students.
 
 ## Start here
 
