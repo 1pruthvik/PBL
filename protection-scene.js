@@ -406,7 +406,9 @@ btn.addEventListener('click', async () => {
       prediction.prediction ?? prediction.label
     )}. Original model behavior preserved.`;
     document.querySelector('#active-model-title').textContent = modelInfo.model.name;
-    document.querySelector('#scene-mode').textContent = 'CHECKS PASSED · OUTPUT UNCHANGED';
+    document.querySelector('#scene-mode').textContent = modelInfo.protection.output_defense_enabled
+      ? 'CHECKS PASSED · PROBABILITIES QUANTIZED'
+      : 'CHECKS PASSED · OUTPUT UNCHANGED';
     document.querySelector('#toast').textContent = `Protected inference returned from ${modelInfo.model.name}`;
     document.querySelector('#toast').classList.add('show');
     setTimeout(() => document.querySelector('#toast').classList.remove('show'), 2800);
@@ -437,7 +439,7 @@ menuBtn.addEventListener('click', () => {
     document.querySelector('#active-model-title').textContent = `${s.model.name} (${s.model.format})`;
     document.querySelector('#policy-summary').textContent = `Auth: ${
       s.protection.auth_required ? 'Bearer key required' : 'Optional/off'
-    }. Rate cap: ${s.protection.rate_limit_enabled ? `${s.protection.requests_per_minute} req/min` : 'Disabled'}. Pass-through inference: on.`;
+    }. Rate cap: ${s.protection.rate_limit_enabled ? `${s.protection.requests_per_minute} req/min` : 'Disabled'}. Output policy: ${s.protection.output_defense || (s.protection.pass_through ? 'pass-through' : 'configured defense')}.`;
     document.querySelector('#risk-label').textContent = 'Protection ready';
     document.querySelector('#risk-detail').textContent = `Model ID ${s.model.model_id}`;
   } catch {

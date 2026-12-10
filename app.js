@@ -238,7 +238,10 @@ async function refreshDeployedModel() {
     const rateLabel = info.protection.rate_limit_enabled ? `${info.protection.requests_per_minute} req/min` : 'Rate cap off';
     const st = info.protection.stats || {};
     const statsLabel = `${st.requests || 0} req · ${st.blocked || 0} blocked · ${st.alerts || 0} alerts`;
-    $('#deployed-policy').textContent = `Gateway: ${gateway.upstream_mode} · ${rateLabel} · ${authLabel} (${statsLabel})`;
+    const outputPolicy = gateway.output_defense_enabled
+      ? `${gateway.output_defense} (ε=${gateway.quantization_epsilon_l1}, ${gateway.calibration_seed_vectors || 0} seed vectors)`
+      : gateway.output_defense || 'pass-through only';
+    $('#deployed-policy').textContent = `Gateway: ${gateway.upstream_mode} · ${outputPolicy} · ${rateLabel} · ${authLabel} (${statsLabel})`;
     $('#deployed-persistence').textContent = info.persistence?.persisted
       ? 'Saved in local instance/'
       : 'In-memory demo teacher';
@@ -293,7 +296,7 @@ async function refreshDeployedModel() {
     } else {
       setModelStatus(
         info.is_uploaded
-          ? `Protected model loaded (${m.format}) · fingerprint ${m.model_id}. Gateway: ${gateway.upstream_mode}; successful outputs pass through unchanged.`
+          ? `Protected model loaded (${m.format}) · fingerprint ${m.model_id}. Gateway output policy: ${gateway.output_defense || 'pass-through only'}.`
           : `Demo teacher is active. Gateway upstream: ${gateway.upstream_mode}. Upload a supported model to wrap your model in the protected API.`,
         info.is_uploaded ? 'ok' : ''
       );
