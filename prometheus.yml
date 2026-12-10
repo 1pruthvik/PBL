@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+scrape_configs:
+  - job_name: wifi-yahan-api
+    metrics_path: /metrics
+    static_configs:
+      # For local development, the API runs on port 3000. For AWS, use the app's private scrape target.
+      - targets: ["localhost:3000"]
+        labels:
+          application: wifi-yahan-nahi-aata
+          environment: local

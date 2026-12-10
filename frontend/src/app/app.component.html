@@ -1,0 +1,45 @@
+<div class="app-shell">
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="WiFi Yahan Nahi Aata home"><span class="brand-mark"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 12.4a16.8 16.8 0 0 1 22 0M9 16.5a10.8 10.8 0 0 1 14 0M13 20.7a4.7 4.7 0 0 1 6 0"/><circle cx="16" cy="25" r="1.7" fill="currentColor" stroke="none"/></svg></span><span class="brand-text">wifi<span>yahan</span><small>nahi aata</small></span></a>
+    <div class="topbar-right"><span class="privacy"><span class="privacy-dot"></span> Your plan stays tied to this browser</span><button class="icon-btn help-button" (click)="showHelp=!showHelp" aria-label="About this estimate">i</button><button class="save-btn" (click)="savePlan()"><svg viewBox="0 0 20 20"><path d="M4 3.5h10l2 2v11H4zM7 3.5v5h6v-5M7 16.5v-5h6v5"/></svg> Save plan</button></div>
+  </header>
+
+  <main id="top">
+    <section class="intro-row"><div><div class="eyebrow"><span class="eyebrow-spark">✳</span> A little less buffering, please</div><h1>Your Wi-Fi has a <em>favourite spot.</em></h1><p class="intro-copy">Find it before you buy another gadget. Move the router around your home and see where the signal actually goes.</p></div><div class="quick-stat"><div class="stat-icon"><svg viewBox="0 0 24 24"><path d="M3.5 9a10 10 0 0 1 17 0M7 12.5a6 6 0 0 1 10 0M10.4 16a2 2 0 0 1 3.2 0M12 19h.01"/></svg></div><div><strong>{{coverage}}%</strong><span>home with good signal</span></div></div></section>
+
+    <section class="workspace" aria-label="3D Wi-Fi planner">
+      <div class="scene-column">
+        <div class="scene-toolbar"><div class="layout-pills" role="group" aria-label="Choose a home layout"><button *ngFor="let item of layouts" [class.active]="selectedLayout===item.id" (click)="selectLayout(item.id)">{{item.label}}</button></div><div class="toolbar-actions"><span class="live-indicator"><i></i> LIVE SIMULATION</span><button class="view-btn" (click)="focusScene()" aria-label="Reset 3D view"><svg viewBox="0 0 20 20"><path d="M3 10a7 7 0 1 0 2-5M3 3v4h4"/></svg></button></div></div>
+        <div class="scene-stage"><div #sceneHost class="scene-host" aria-label="Interactive 3D model of the selected home. Drag the router or a usage pin to reposition it; drag the background to orbit."></div>
+          <div class="scene-top-note"><span class="scene-mini-icon">↗</span> Drag the router. Give it a spin.</div>
+          <div class="scene-floor-tabs" *ngIf="showFloorTabs"><button *ngFor="let floor of [0,1]" [class.selected]="activeFloor===floor" (click)="switchFloor(floor)">{{floor===0?'Ground floor':'First floor'}}</button></div>
+          <div class="scene-controls"><span><b class="legend-dot excellent"></b>Strong</span><span><b class="legend-dot fair"></b>Fair</span><span><b class="legend-dot weak"></b>Weak</span><span class="scale-separator"></span><span class="scale-label">Signal strength</span></div>
+          <div class="view-cube"><span>N</span><div>⌂</div><small>3D VIEW</small></div>
+          <div class="scale-chip"><span class="router-icon">⌁</span> Router <span class="scale-bar"></span> <span class="scale-measure">2m</span></div>
+        </div>
+        <div class="scene-foot"><span><i class="drag-icon">✣</i> Drag to move · scroll to zoom · drag empty space to orbit</span><span class="estimate-label"><span class="estimate-dot"></span> ESTIMATED COVERAGE</span></div>
+      </div>
+
+      <aside class="control-panel">
+        <div class="panel-heading"><div><span class="panel-kicker">YOUR LITTLE CORNER OF THE WORLD</span><h2>Make it feel like home</h2></div><button class="dots-btn" aria-label="More home options">···</button></div>
+        <div class="panel-divider"></div>
+        <div class="section-title"><span class="number-bubble">01</span><h3>Where do you spend time?</h3></div>
+        <p class="helper-copy">Add the spots you care about. We'll make sure they get a good signal.</p>
+        <div class="pin-list"><div class="pin-row" *ngFor="let pin of pins;trackBy:trackPin"><span class="pin-symbol" [class.work-pin]="pin.kind==='work'" [class.study-pin]="pin.kind==='study'" [class.tv-pin]="pin.kind==='tv'">{{pin.kind==='work'?'↗':pin.kind==='study'?'✎':'▱'}}</span><span class="pin-name">{{pin.label}}<small>Floor {{pin.floor+1}}</small></span><div class="pin-health"><span class="health-pulse" [class.bad]="pointSignal(pin.id)<-75"></span>{{formatSignal(pointSignal(pin.id))}}</div><button class="remove-pin" (click)="removePin(pin.id,$event)" [attr.aria-label]="'Remove '+pin.label">×</button></div><div *ngIf="!pins.length" class="empty-pins">No spots yet. Add one below, then place it in the 3D home.</div></div>
+        <div class="add-spots"><button (click)="addPin('work')"><span class="add-icon work-add">↗</span> Work</button><button (click)="addPin('study')"><span class="add-icon study-add">✎</span> Study</button><button (click)="addPin('tv')"><span class="add-icon tv-add">▱</span> TV</button></div>
+        <div class="panel-divider divider-spaced"></div>
+        <div class="section-title router-title"><span class="number-bubble">02</span><h3>Router settings</h3><span class="router-status"><i></i> PLACED</span></div>
+        <div class="router-settings"><div class="router-detail"><span class="settings-icon">⌁</span><div><strong>Your router</strong><small>Drag the little box in your home</small></div></div><label class="band-select"><span>Band</span><select [value]="band" (change)="onBandChange($event)" aria-label="Wi-Fi frequency band"><option value="2.4">2.4 GHz</option><option value="5">5 GHz</option></select><span class="select-chevron">⌄</span></label></div>
+        <div class="coverage-summary"><div class="coverage-big"><span class="coverage-number">{{coverage}}<small>%</small></span><span class="coverage-caption">of home has a<br><b>good connection</b></span></div><div class="coverage-progress"><div class="coverage-progress-fill" [style.width.%]="coverage"></div></div><div class="coverage-meta"><span><i class="legend-dot excellent"></i> Good signal <b>{{coverage}}%</b></span><span><i class="legend-dot weak"></i> Could be better <b>{{100-coverage}}%</b></span></div></div>
+        <button class="find-button" (click)="findBestSpot()" [disabled]="isBusy"><span class="button-spark">✳</span>{{isBusy?'Finding the sweet spot…':'Find my best spot'}}<span class="button-arrow">→</span></button>
+        <div class="reassurance"><span>✦</span> We'll move the router for you. Try it, then decide.</div>
+      </aside>
+    </section>
+
+    <section class="below-row"><div class="room-card"><div class="room-card-heading"><div><span class="panel-kicker">A ROOM-BY-ROOM PEEK</span><h2>How's every corner doing?</h2></div><span class="room-caption">Signal is an estimate, not a measurement</span></div><div class="room-grid"><article class="room-item" *ngFor="let room of layout?.rooms"><div class="room-top"><span class="room-icon">{{room.name.toLowerCase().includes('bed')?'☾':room.name.toLowerCase().includes('kitchen')?'◌':room.name.toLowerCase().includes('living')?'⌂':'⌖'}}</span><span class="room-floor">F{{room.floor+1}}</span><span class="room-strength">{{roomGrade(roomSignal(room))}}</span></div><strong>{{room.name}}</strong><div class="room-meter"><span [style.width.%]="signalPercent(roomSignal(room))" [class.meter-weak]="roomSignal(room)<-72"></span></div><small>{{formatSignal(roomSignal(room))}} average</small></article></div></div><div class="tip-card"><div class="tip-icon">✷</div><span class="panel-kicker">A TINY WI-FI TIP</span><h3>Up high, out in the open.</h3><p>Routers do better away from floors, cupboards, and big metal things. A central shelf is a lovely start.</p><span class="tip-decoration">⌁</span></div></section>
+    <footer class="footer"><span>Made for homes that deserve uninterrupted movie nights. <b>✳</b></span><span>Predictions are illustrative; walls, construction, and router models change real-world results.</span></footer>
+  </main>
+
+  <div class="toast" *ngIf="notice" [class.toast-success]="noticeKind==='success'" [class.toast-error]="noticeKind==='error'"><span>{{noticeKind==='success'?'✓':'✳'}}</span>{{notice}}<button (click)="notice=''" aria-label="Dismiss">×</button></div>
+  <div class="help-overlay" *ngIf="showHelp" (click)="showHelp=false"><div class="help-card" (click)="$event.stopPropagation()"><button (click)="showHelp=false">×</button><span class="panel-kicker">A FRIENDLY HEADS-UP</span><h2>Not magic. A useful estimate.</h2><p>This little model estimates signal loss with distance, walls, frequency band, and floor-to-floor attenuation. Real homes have extra quirks — furniture, appliances, router antennas, and neighbouring networks — so use this to compare spots, not to promise an exact speed.</p><p>Your plan is saved in this browser. If the app is connected to cloud storage, a copy is saved there too.</p><button class="help-ok" (click)="showHelp=false">Got it, thanks</button></div></div>
+</div>

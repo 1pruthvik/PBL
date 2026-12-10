@@ -1,0 +1,1 @@
+{"collection":"@nestjs/schematics","sourceRoot":"backend/src","entryFile":"main","compilerOptions":{"deleteOutDir":true,"tsConfigPath":"backend/tsconfig.json"}}

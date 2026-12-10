@@ -3,3 +3,10 @@ __pycache__/
 node_modules/
 .venv/
 instance/
+.angular/
+dist/
+out-tsc/
+backend/dist/
+terraform/.terraform/
+terraform/*.tfstate*
+terraform/*.tfvars
