@@ -24,6 +24,7 @@ Optional environment variables (validated on startup):
 - `MODELGUARD_UPSTREAM_HOSTS`: exact upstream hostname allowlist (default: loopback hosts only)
 - `MODELGUARD_UPSTREAM_TOKEN`: optional server-side bearer credential for the upstream
 - `MODELGUARD_UPSTREAM_TIMEOUT`, `MODELGUARD_MAX_REQUEST_BYTES`, `MODELGUARD_MAX_RESPONSE_BYTES`: validated synchronous JSON gateway limits
+- Optional classification response policy: `MODELGUARD_PROBABILITY_FIELD` enables ordered, bounded L1 quantization on a named top-level probability array; configure `MODELGUARD_QUANTIZATION_EPSILON` (`0..2`) and `MODELGUARD_QUANTIZER_MAX_CENTROIDS` (bounded memory). Optionally seed it from trusted owner-generated probability vectors using `MODELGUARD_CALIBRATION_FILE`. Disabled by default; requires a correctly identified class-probability vector. This is ModelGuard-S-inspired, not the full paper implementation or a guarantee against extraction.
 
 The Three.js scene source is [`protection-scene.js`](protection-scene.js); the bundled browser module is [`vendor/protection-scene.bundle.js`](vendor/protection-scene.bundle.js). Rebuild after 3D edits with:
 
@@ -38,13 +39,13 @@ ModelGuard supports two safe, data/graph-declarative formats and rejects executa
 - **Constrained ONNX (`modelguard.onnx.v1` JSON or raw `.onnx`):** validated with `onnx.checker.check_model`, restricted to standard `""` / `"ai.onnx"` / `"ai.onnx.ml"` domains (no `Loop`/`Scan`, no external tensor data, no custom ops), and executed via `onnxruntime` `CPUExecutionProvider`.
 - **Rejected:** `.pkl`, `.pickle`, `.joblib`, `.cloudpickle`, `.pt`, `.pth`, `.skops`, and standalone `.safetensors`.
 
-For valid requests, `POST /api/predict` performs **pass-through inference** (no output rounding or perturbation). Use `POST /api/parity` (or the UI **Original vs Protected Parity Check** panel) with reference test rows from your training environment to measure exact label matches and numeric `max_abs_diff` / `mean_abs_diff` within stated `rtol`/`atol` tolerances.
+By default, `POST /api/predict` performs **pass-through inference**. If `MODELGUARD_PROBABILITY_FIELD` is explicitly configured, valid probability arrays on that endpoint are also quantized. Use `POST /api/parity` (or the UI **Original vs Protected Parity Check** panel) with reference test rows from your training environment to measure exact label matches and numeric `max_abs_diff` / `mean_abs_diff` within stated `rtol`/`atol` tolerances.
 
 The included [`examples/stock_price_linear.json`](examples/stock_price_linear.json) and [`examples/stock_price_linear_parity.json`](examples/stock_price_linear_parity.json) are **illustrative smoke-test fixtures only**, not trained on real market data and not financial advice.
 
 ## Large owner-hosted models: API gateway
 
-A large model should remain in its existing private serving runtime; the ModelGuard gateway does not need to upload its weights. `POST /gateway/predict` forwards the request's original JSON bytes to an owner-configured, exact-host-allowlisted endpoint and relays the upstream status, content type, and response bytes unchanged for successful calls. It adds request/rate headers and sanitized audit metadata. On limit/auth/upstream failures it returns an explicit HTTP error, never a fabricated prediction. An internal loopback mock is the default for local testing.
+A large model should remain in its existing private serving runtime; the gateway does not need to receive or store its weights. `POST /gateway/predict` forwards requests to an owner-configured, exact-host-allowlisted endpoint. By default it relays successful responses unchanged. Owners may explicitly enable an experimental, model-aware response defense for a top-level classification probability array; see [`docs/api-gateway.md`](docs/api-gateway.md). An internal loopback mock is the default for local testing.
 
 Remote upstreams require HTTPS and explicit `MODELGUARD_UPSTREAM_HOSTS` allowlisting. `MODELGUARD_UPSTREAM_TOKEN` is sent only server-to-server and is not returned by status endpoints. Do not configure an arbitrary third-party service. This first gateway supports synchronous JSON only—not SSE/streaming, binary/multipart payloads, or provider-specific chat formats. See [`docs/api-gateway.md`](docs/api-gateway.md).
 

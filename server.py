@@ -7,6 +7,7 @@ import hmac
 import http.client
 import ipaddress
 import json
+import math
 import os
 import secrets
 import threading
@@ -31,6 +32,7 @@ from modelguard_models import (
     validate_onnx_model,
 )
 from modelguard_monitor import FEATURES, ProtectedTrafficMonitor, ResearchSandbox, prob
+from modelguard_output_defense import OrderedProbabilityQuantizer, ProbabilityVectorError
 
 ROOT = Path(__file__).resolve().parent
 INSTANCE_DIR = ROOT / "instance"
@@ -99,6 +101,33 @@ if not 1 <= UPSTREAM_TIMEOUT <= 120:
     raise ValueError("MODELGUARD_UPSTREAM_TIMEOUT must be from 1 to 120 seconds")
 UPSTREAM_TOKEN = os.environ.get("MODELGUARD_UPSTREAM_TOKEN", "")
 MOCK_UPSTREAM_SECRET = secrets.token_urlsafe(32)
+GATEWAY_PROBABILITY_FIELD = os.environ.get("MODELGUARD_PROBABILITY_FIELD", "").strip()
+try:
+    GATEWAY_QUANTIZATION_EPSILON = float(os.environ.get("MODELGUARD_QUANTIZATION_EPSILON", "0.05"))
+except ValueError as exc:
+    raise ValueError("MODELGUARD_QUANTIZATION_EPSILON must be a number from 0 to 2") from exc
+if not 0 <= GATEWAY_QUANTIZATION_EPSILON <= 2 or not math.isfinite(GATEWAY_QUANTIZATION_EPSILON):
+    raise ValueError("MODELGUARD_QUANTIZATION_EPSILON must be finite and from 0 to 2")
+GATEWAY_QUANTIZER_MAX_CENTROIDS = _parse_int_env("MODELGUARD_QUANTIZER_MAX_CENTROIDS", 2048, 1, 100_000)
+gateway_quantizer = OrderedProbabilityQuantizer(GATEWAY_QUANTIZATION_EPSILON, GATEWAY_QUANTIZER_MAX_CENTROIDS)
+GATEWAY_CALIBRATION_SEED_COUNT = 0
+_calibration_path_raw = os.environ.get("MODELGUARD_CALIBRATION_FILE", "").strip()
+if _calibration_path_raw:
+    if not GATEWAY_PROBABILITY_FIELD:
+        raise ValueError("MODELGUARD_CALIBRATION_FILE requires MODELGUARD_PROBABILITY_FIELD")
+    _calibration_path = Path(_calibration_path_raw).expanduser()
+    if not _calibration_path.is_file() or _calibration_path.stat().st_size > 20_000_000:
+        raise ValueError("MODELGUARD_CALIBRATION_FILE must be a readable JSON file no larger than 20 MB")
+    try:
+        _calibration_vectors = json.loads(_calibration_path.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise ValueError("MODELGUARD_CALIBRATION_FILE must contain valid JSON") from exc
+    if not isinstance(_calibration_vectors, list) or len(_calibration_vectors) > 100_000:
+        raise ValueError("MODELGUARD_CALIBRATION_FILE must be a JSON array of at most 100000 probability vectors")
+    try:
+        GATEWAY_CALIBRATION_SEED_COUNT = gateway_quantizer.seed(_calibration_vectors)
+    except ValueError as exc:
+        raise ValueError(f"Invalid gateway calibration vectors: {exc}") from exc
 
 
 def validate_model(spec: object) -> dict:
@@ -231,7 +260,7 @@ def _proxy_json_request(raw_body: bytes, internal_mock: bool = False) -> tuple[i
     parts = UPSTREAM_PARTS
     port = parts.port or (443 if parts.scheme == "https" else 80)
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    headers = {"Content-Type": "application/json", "Accept": "application/json", "Content-Length": str(len(raw_body))}
+    headers = {"Content-Type": "application/json", "Accept": "application/json", "Accept-Encoding": "identity", "Content-Length": str(len(raw_body))}
     if UPSTREAM_TOKEN:
         headers["Authorization"] = f"Bearer {UPSTREAM_TOKEN}"
     if internal_mock:
@@ -258,6 +287,25 @@ def _proxy_json_request(raw_body: bytes, internal_mock: bool = False) -> tuple[i
             error = json.dumps({"error": "Upstream response exceeds configured gateway response limit"}).encode()
             return 502, {"Content-Type": "application/json"}, error, (time.perf_counter() - started) * 1000
         result_headers = {"Content-Type": response.getheader("Content-Type", "application/json")}
+        defense_status = "pass-through"
+        if 200 <= response.status < 300 and GATEWAY_PROBABILITY_FIELD:
+            encoding = (response.getheader("Content-Encoding", "identity") or "identity").lower()
+            if encoding not in ("", "identity"):
+                raise ProbabilityVectorError("configured probability defense does not accept content-encoded upstream JSON")
+            if "json" not in result_headers["Content-Type"].lower():
+                response.read(4096)
+                raise ProbabilityVectorError("configured probability defense requires a JSON upstream response")
+            try:
+                document = json.loads(body)
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ProbabilityVectorError("configured probability defense received invalid JSON") from exc
+            if not isinstance(document, dict) or GATEWAY_PROBABILITY_FIELD not in document:
+                raise ProbabilityVectorError("configured probability field is missing from upstream JSON")
+            mapped, defense_status = gateway_quantizer.apply(document[GATEWAY_PROBABILITY_FIELD])
+            document[GATEWAY_PROBABILITY_FIELD] = mapped
+            body = json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+            result_headers["X-ModelGuard-Output-Defense"] = "ordered-quantization"
+            result_headers["_quantizer_status"] = defense_status
         retry_after = response.getheader("Retry-After")
         if retry_after and retry_after.isdigit():
             result_headers["Retry-After"] = retry_after
@@ -286,6 +334,8 @@ def _infer_with_active(x: object, model: dict, session: object) -> dict:
         }
         if state["policy"]["confidence"]:
             out["confidence"] = round(p if p >= 0.5 else 1.0 - p, 4)
+        if GATEWAY_PROBABILITY_FIELD == "probabilities":
+            out["probabilities"] = [1.0 - p, p]
         return out
     prediction = evaluate_uploaded(model, x, session=session)
     return {
@@ -366,7 +416,9 @@ class Handler(BaseHTTPRequestHandler):
                         "pattern_detect_enabled": state["policy"]["pattern_detect"],
                         "block_flagged": state["policy"].get("block_flagged", False),
                         "requests_per_minute": protected_rpm,
-                        "pass_through": True,
+                        "pass_through": not bool(GATEWAY_PROBABILITY_FIELD),
+                        "output_defense": "ordered probability quantization (ModelGuard-S-inspired)" if GATEWAY_PROBABILITY_FIELD else "pass-through only",
+                        "output_defense_enabled": bool(GATEWAY_PROBABILITY_FIELD),
                         "auth_required": bool(API_KEY),
                         "log_features": LOG_FEATURES,
                         "stats": dict(protected_stats),
@@ -390,12 +442,18 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "enabled": True,
                     "upstream_mode": "local mock model API" if UPSTREAM_IS_MOCK else "owner-configured allow-listed API",
-                    "pass_through": True,
+                    "pass_through": not bool(GATEWAY_PROBABILITY_FIELD),
+                    "output_defense_enabled": bool(GATEWAY_PROBABILITY_FIELD),
                     "auth_required": bool(API_KEY),
                     "rate_limit_rpm": protected_rpm,
                     "request_limit_bytes": GATEWAY_MAX_REQUEST_BYTES,
                     "response_limit_bytes": GATEWAY_MAX_RESPONSE_BYTES,
                     "streaming": False,
+                    "output_defense": "ordered probability quantization (ModelGuard-S-inspired)" if GATEWAY_PROBABILITY_FIELD else "pass-through only",
+                    "probability_field_configured": bool(GATEWAY_PROBABILITY_FIELD),
+                    "quantization_epsilon_l1": GATEWAY_QUANTIZATION_EPSILON if GATEWAY_PROBABILITY_FIELD else None,
+                    "quantizer_max_centroids": GATEWAY_QUANTIZER_MAX_CENTROIDS if GATEWAY_PROBABILITY_FIELD else None,
+                    "calibration_seed_vectors": GATEWAY_CALIBRATION_SEED_COUNT if GATEWAY_PROBABILITY_FIELD else 0,
                 },
             )
             return
@@ -516,6 +574,12 @@ class Handler(BaseHTTPRequestHandler):
             started = time.perf_counter()
             try:
                 status, response_headers, response_body, upstream_ms = _proxy_json_request(raw_body, internal_mock=UPSTREAM_IS_MOCK)
+            except ProbabilityVectorError as exc:
+                with state_lock:
+                    protected_stats["alerts"] += 1
+                    _record_audit(request_id, client, 502, "output_defense_schema_error", detail=str(exc))
+                self.send(502, {"error": "Upstream response did not satisfy the configured probability-vector defense contract", "request_id": request_id, "policy_action": "defense_schema_error"}, extra_headers={"X-ModelGuard-Request-ID": request_id, "X-ModelGuard-Policy": "defense-schema-error"})
+                return
             except (OSError, http.client.HTTPException, TimeoutError) as exc:
                 with state_lock:
                     protected_stats["alerts"] += 1
@@ -525,10 +589,13 @@ class Handler(BaseHTTPRequestHandler):
             latency = round((time.perf_counter() - started) * 1000.0, 3)
             with state_lock:
                 protected_stats["last_request"] = {"request_id": request_id, "latency_ms": latency, "upstream_latency_ms": round(upstream_ms, 3), "status_code": status, "policy_action": "pass_through", "model_id": active_model["model_id"]}
-                _record_audit(request_id, client, status, "gateway_pass_through" if 200 <= status < 300 else "upstream_status", latency_ms=latency, detail=f"upstream_ms={upstream_ms:.3f}")
-            headers = {**rate_headers, "X-ModelGuard-Request-ID": request_id, "X-ModelGuard-Policy": "pass-through"}
+                _record_audit(request_id, client, status, "gateway_output_defended" if response_headers.get("_quantizer_status") else ("gateway_pass_through" if 200 <= status < 300 else "upstream_status"), latency_ms=latency, detail=f"upstream_ms={upstream_ms:.3f}; output_defense={response_headers.get('_quantizer_status', 'disabled')}")
+            policy_name = "output-quantization" if response_headers.get("X-ModelGuard-Output-Defense") else "pass-through"
+            headers = {**rate_headers, "X-ModelGuard-Request-ID": request_id, "X-ModelGuard-Policy": policy_name}
             if response_headers.get("Retry-After"):
                 headers["Retry-After"] = response_headers["Retry-After"]
+            if response_headers.get("X-ModelGuard-Output-Defense"):
+                headers["X-ModelGuard-Output-Defense"] = response_headers["X-ModelGuard-Output-Defense"]
             self.send(status, response_body, mime=response_headers.get("Content-Type", "application/json"), extra_headers=headers)
             return
 
@@ -661,6 +728,16 @@ class Handler(BaseHTTPRequestHandler):
                     _record_audit(request_id, client, 422, "validation_rejected", model_id=model_ref["model_id"], detail=str(exc))
                 self.send(422, {"error": str(exc), "request_id": request_id, "policy_action": "validation_rejected"}, extra_headers=rate_headers)
                 return
+            output_defense_status = None
+            if GATEWAY_PROBABILITY_FIELD and GATEWAY_PROBABILITY_FIELD in out:
+                try:
+                    out[GATEWAY_PROBABILITY_FIELD], output_defense_status = gateway_quantizer.apply(out[GATEWAY_PROBABILITY_FIELD])
+                except ProbabilityVectorError as exc:
+                    with state_lock:
+                        protected_stats["alerts"] += 1
+                        _record_audit(request_id, client, 502, "output_defense_schema_error", model_id=model_ref["model_id"], detail=str(exc))
+                    self.send(502, {"error": "Model output did not satisfy the configured probability-vector defense contract", "request_id": request_id, "policy_action": "defense_schema_error"}, extra_headers=rate_headers)
+                    return
 
             mon_result = {"alert": False}
             with state_lock:
@@ -710,11 +787,13 @@ class Handler(BaseHTTPRequestHandler):
                     latency_ms=latency,
                     model_id=model_ref["model_id"],
                     features=x if isinstance(x, list) else None,
-                    detail=mon_result.get("reason") if mon_result["alert"] else None,
+                    detail=mon_result.get("reason") if mon_result["alert"] else (f"output_defense={output_defense_status}" if output_defense_status else None),
                 )
             out.update({"request_id": request_id, "policy_action": action_label, "latency_ms": latency})
             if mon_result["alert"]:
                 out["monitor_alert"] = {"score": mon_result["score"], "reason": mon_result["reason"]}
+            if output_defense_status:
+                rate_headers["X-ModelGuard-Output-Defense"] = "ordered-quantization"
             self.send(200, out, extra_headers=rate_headers)
             return
 

@@ -33,7 +33,7 @@
           <span class="env-icon" aria-hidden="true">✓</span>
           <div>
             <b>AUTHORIZED SANDBOX</b>
-            <p>Owned models only. Pass-through API. Synthetic baseline isolated.</p>
+            <p>Owner-authorized APIs only. Synthetic study model remains isolated.</p>
           </div>
         </div>
         <div class="user-profile">
@@ -57,14 +57,14 @@
       <div class="page">
         <section class="hero">
           <div class="hero-copy">
-            <div class="overline"><span class="eyebrow-index">01</span> MODEL PROTECTION / EXTRACTION STUDY</div>
-            <h1>Protect the doorway.<br><em>Keep the model.</em></h1>
-            <p class="hero-description">Wrap an owned JSON linear model or constrained ONNX model with auth, rate limits, and input checks while preserving original predictions—and verify parity on real test rows.</p>
+            <div class="overline"><span class="eyebrow-index">01</span> LOCAL MODEL SECURITY WORKSPACE</div>
+            <h1>Model protection, locally.</h1>
+            <p class="hero-description">Deploy an owned model behind a controlled API. Review requests, check output parity, and run experiments against the isolated synthetic study model.</p>
             <div class="hero-buttons">
-              <a class="button-primary" href="#model-management"><span>↘</span> UPLOAD &amp; PROTECT MODEL</a>
-              <a class="button-secondary" href="protection.html">SEE REQUEST PATH IN 3D <span>↗</span></a>
+              <a class="button-primary" href="#model-management">Deploy a model <span aria-hidden="true">→</span></a>
+              <a class="button-secondary" href="protection.html">View request flow</a>
             </div>
-            <div class="hero-note"><span>●</span> OWNED MODELS ONLY <i>/</i> PASS-THROUGH PARITY <i>/</i> NO PICKLE EXECUTION</div>
+            <div class="hero-note">Owned models only · Original inference outputs are not modified</div>
           </div>
 
           <div class="hero-graphic">
@@ -115,10 +115,10 @@
           <div class="deploy-heading">
             <div>
               <div class="overline"><span class="eyebrow-index">MODEL INTAKE</span> SAFE MODEL HANDOFF / NO CODE EXECUTION</div>
-              <h2>Bring your model.<br><em>Verify its behavior.</em></h2>
-              <p>Upload a data-only <code>modelguard.linear.v1</code> JSON, a <code>modelguard.onnx.v1</code> bundle, or a raw <code>.onnx</code> model (CPU ONNX Runtime). ModelGuard wraps inference with access and rate controls without retraining or perturbing predictions.</p>
+              <h2>Deploy a model</h2>
+              <p>Use a data-only <code>modelguard.linear.v1</code> JSON or a constrained ONNX model. Access controls apply at the API boundary; optional probability quantization is available for classification outputs.</p>
             </div>
-            <div class="deploy-lock">◈ <span>PASS-THROUGH<br>INFERENCE POLICY</span></div>
+            <div class="deploy-lock">◈ <span>OWNER-CONTROLLED<br>OUTPUT POLICY</span></div>
           </div>
 
           <div class="deploy-grid">
@@ -210,7 +210,7 @@ export_sklearn_onnx(rf, ["open", "high", "low", "volume"], X_test, "my_stock_rf"
                 <div class="usage-head"><span>03 / USE THIS MODEL NOW</span><span>EXACT FEATURE ORDER → ORIGINAL PREDICTION</span></div>
                 <div id="prediction-fields" class="prediction-fields"></div>
                 <button id="predict-model" class="button-secondary predict-button" type="button">RUN PROTECTED PREDICTION ↗</button>
-                <pre class="inference-output" id="inference-result" aria-live="polite">Prediction output appears here. ModelGuard returns the model's original prediction unchanged.</pre>
+                <pre class="inference-output" id="inference-result" aria-live="polite">Prediction output appears here. Configured classification defenses may quantize the probability vector.</pre>
               </div>
 
               <div class="api-call">

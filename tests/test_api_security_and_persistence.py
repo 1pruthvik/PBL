@@ -9,6 +9,7 @@ from pathlib import Path
 
 import modelguard_models as mm
 import server
+from modelguard_output_defense import OrderedProbabilityQuantizer
 from tests.test_onnx_and_parity import make_linear_onnx_bytes
 
 
@@ -25,6 +26,8 @@ class ProtectedApiIntegrationTests(unittest.TestCase):
             "active_session": server.active_session,
             "protected_rpm": server.protected_rpm,
             "rate_limit_policy": server.state["policy"]["rate_limit"],
+            "probability_field": server.GATEWAY_PROBABILITY_FIELD,
+            "gateway_quantizer": server.gateway_quantizer,
         }
         server.INSTANCE_DIR = tmp_path
         server.MODEL_FILE = tmp_path / "deployed_model.json"
@@ -34,6 +37,8 @@ class ProtectedApiIntegrationTests(unittest.TestCase):
         server.active_session = None
         server.protected_rpm = 120
         server.state["policy"]["rate_limit"] = True
+        server.GATEWAY_PROBABILITY_FIELD = ""
+        server.gateway_quantizer = OrderedProbabilityQuantizer(0.05, 16)
         with server.state_lock:
             server.protected_windows.clear()
             server.audit_log.clear()
@@ -55,6 +60,8 @@ class ProtectedApiIntegrationTests(unittest.TestCase):
         server.active_session = self._orig["active_session"]
         server.protected_rpm = self._orig["protected_rpm"]
         server.state["policy"]["rate_limit"] = self._orig["rate_limit_policy"]
+        server.GATEWAY_PROBABILITY_FIELD = self._orig["probability_field"]
+        server.gateway_quantizer = self._orig["gateway_quantizer"]
         self.tmp_dir.cleanup()
 
     def _req(self, path, method="GET", body=None, headers=None):
@@ -73,6 +80,20 @@ class ProtectedApiIntegrationTests(unittest.TestCase):
                 return resp.status, dict(resp.headers), json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             return exc.code, dict(exc.headers), json.loads(exc.read().decode("utf-8"))
+
+    def test_local_classification_api_applies_opt_in_quantizer(self):
+        server.GATEWAY_PROBABILITY_FIELD = "probabilities"
+        server.gateway_quantizer = OrderedProbabilityQuantizer(epsilon=0.2, max_centroids=8)
+        first_status, _, first = self._req(
+            "/api/predict", method="POST", body={"features": [0.5, 0.5, 0.5, 0.5]}
+        )
+        second_status, second_headers, second = self._req(
+            "/api/predict", method="POST", body={"features": [0.501, 0.5, 0.5, 0.5]}
+        )
+        self.assertEqual((first_status, second_status), (200, 200))
+        self.assertEqual(first["probabilities"], second["probabilities"])
+        self.assertEqual(second_headers["X-ModelGuard-Output-Defense"], "ordered-quantization")
+        self.assertEqual(max(range(2), key=first["probabilities"].__getitem__), max(range(2), key=second["probabilities"].__getitem__))
 
     def test_auth_enforced_and_key_never_leaked_in_status(self):
         server.API_KEY = "unit-test-secret-key"
