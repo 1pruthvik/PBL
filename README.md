@@ -15,11 +15,15 @@ By default, the local server binds `127.0.0.1:8000` (open `http://localhost:8000
 Optional environment variables (validated on startup):
 - `MODELGUARD_HOST`: bind host (default `127.0.0.1`)
 - `PORT`: TCP port `1..65535` (default `8000`)
-- `MODELGUARD_API_KEY`: optional bearer key required on `POST /api/model/upload`, `POST /api/model/reset`, `POST /api/predict`, `POST /api/parity`, and `GET /api/audit` (never embedded in browser code or returned by status endpoints)
+- `MODELGUARD_API_KEY`: optional bearer key required on `POST /api/model/upload`, `POST /api/model/reset`, `POST /api/predict`, `POST /gateway/predict`, `POST /api/parity`, and `GET /api/audit` (never embedded in browser code or returned by status endpoints)
 - `MODELGUARD_RPM`: per-client requests-per-minute cap `1..6000` (default `120`)
 - `MODELGUARD_MAX_MODEL_BYTES`: max upload size in bytes `10000..20000000` (default `5000000`)
 - `MODELGUARD_MAX_FEATURES`: max feature count `1..1024` (default `128`)
 - `MODELGUARD_LOG_FEATURES`: `"true"`/`"false"` — omit raw feature vectors in `/api/audit` by default (`false`)
+- `MODELGUARD_UPSTREAM_URL`: owner-controlled JSON inference endpoint (default: loopback mock)
+- `MODELGUARD_UPSTREAM_HOSTS`: exact upstream hostname allowlist (default: loopback hosts only)
+- `MODELGUARD_UPSTREAM_TOKEN`: optional server-side bearer credential for the upstream
+- `MODELGUARD_UPSTREAM_TIMEOUT`, `MODELGUARD_MAX_REQUEST_BYTES`, `MODELGUARD_MAX_RESPONSE_BYTES`: validated synchronous JSON gateway limits
 
 The Three.js scene source is [`protection-scene.js`](protection-scene.js); the bundled browser module is [`vendor/protection-scene.bundle.js`](vendor/protection-scene.bundle.js). Rebuild after 3D edits with:
 
@@ -38,6 +42,12 @@ For valid requests, `POST /api/predict` performs **pass-through inference** (no 
 
 The included [`examples/stock_price_linear.json`](examples/stock_price_linear.json) and [`examples/stock_price_linear_parity.json`](examples/stock_price_linear_parity.json) are **illustrative smoke-test fixtures only**, not trained on real market data and not financial advice.
 
+## Large owner-hosted models: API gateway
+
+A large model should remain in its existing private serving runtime; the ModelGuard gateway does not need to upload its weights. `POST /gateway/predict` forwards the request's original JSON bytes to an owner-configured, exact-host-allowlisted endpoint and relays the upstream status, content type, and response bytes unchanged for successful calls. It adds request/rate headers and sanitized audit metadata. On limit/auth/upstream failures it returns an explicit HTTP error, never a fabricated prediction. An internal loopback mock is the default for local testing.
+
+Remote upstreams require HTTPS and explicit `MODELGUARD_UPSTREAM_HOSTS` allowlisting. `MODELGUARD_UPSTREAM_TOKEN` is sent only server-to-server and is not returned by status endpoints. Do not configure an arbitrary third-party service. This first gateway supports synchronous JSON only—not SSE/streaming, binary/multipart payloads, or provider-specific chat formats. See [`docs/api-gateway.md`](docs/api-gateway.md).
+
 ## Isolated extraction study & monitoring
 
 The extraction study (`GET /api/state`, `POST /api/run`, `POST /api/policy`, `POST /api/reset`) runs **only** against the project's isolated synthetic 4-feature logistic regression teacher and held-out synthetic split—never against your uploaded model. It evaluates random, adaptive uncertainty, natural-like, and low-rate natural probing strategies using a benign-calibrated input-distance/rate monitor, reporting teacher accuracy, substitute accuracy, substitute–teacher agreement, held-out benign false-positive rate, detection delay, and per-query latency separately under each run ID.
@@ -45,6 +55,8 @@ The extraction study (`GET /api/state`, `POST /api/run`, `POST /api/policy`, `PO
 ## Local endpoints
 
 - `GET /api/health` — liveness and ONNX Runtime availability
+- `GET /api/gateway/status` — safe upstream mode and request limits (never the URL or secrets)
+- `POST /gateway/predict` — owner API pass-through with bearer auth, per-client request limiting, exact response body, and sanitized audit event
 - `GET /api/model` — active model metadata, feature order, output schema, persistence, and protection settings (never exposes secrets)
 - `POST /api/model/upload` — deploy `modelguard.linear.v1` JSON, `modelguard.onnx.v1` JSON, or `application/octet-stream` `.onnx`
 - `POST /api/model/reset` — restore built-in synthetic demo teacher and delete persisted `instance/` files

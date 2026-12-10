@@ -4,15 +4,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import http.client
+import ipaddress
 import json
 import os
+import secrets
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from modelguard_models import (
     ONNX_AVAILABLE,
@@ -65,6 +68,37 @@ MAX_FEATURES = _parse_int_env("MODELGUARD_MAX_FEATURES", 128, 1, 1024)
 protected_rpm = _parse_int_env("MODELGUARD_RPM", 120, 1, 6000)
 LOG_FEATURES = _parse_bool_env("MODELGUARD_LOG_FEATURES", False)
 API_KEY = os.environ.get("MODELGUARD_API_KEY", "")
+SERVER_PORT = _parse_int_env("PORT", 8000, 1, 65535)
+GATEWAY_MAX_REQUEST_BYTES = _parse_int_env("MODELGUARD_MAX_REQUEST_BYTES", 5_000_000, 10_000, 20_000_000)
+GATEWAY_MAX_RESPONSE_BYTES = _parse_int_env("MODELGUARD_MAX_RESPONSE_BYTES", 20_000_000, 10_000, 50_000_000)
+UPSTREAM_RAW = os.environ.get("MODELGUARD_UPSTREAM_URL", "").strip()
+UPSTREAM_IS_MOCK = not bool(UPSTREAM_RAW)
+UPSTREAM_URL = UPSTREAM_RAW or f"http://127.0.0.1:{SERVER_PORT}/api/mock-upstream"
+UPSTREAM_PARTS = urlsplit(UPSTREAM_URL)
+if UPSTREAM_PARTS.scheme not in ("http", "https") or not UPSTREAM_PARTS.hostname or UPSTREAM_PARTS.username or UPSTREAM_PARTS.password or UPSTREAM_PARTS.fragment:
+    raise ValueError("MODELGUARD_UPSTREAM_URL must be an HTTP(S) URL without credentials or fragment")
+try:
+    _ = UPSTREAM_PARTS.port
+except ValueError as exc:
+    raise ValueError("MODELGUARD_UPSTREAM_URL has an invalid port") from exc
+ALLOWED_UPSTREAM_HOSTS = {
+    host.strip().lower()
+    for host in os.environ.get("MODELGUARD_UPSTREAM_HOSTS", "127.0.0.1,localhost,::1").split(",")
+    if host.strip()
+}
+if UPSTREAM_PARTS.hostname.lower() not in ALLOWED_UPSTREAM_HOSTS:
+    raise ValueError("Configured upstream host is not in MODELGUARD_UPSTREAM_HOSTS; explicitly allow only owner-authorized hosts")
+try:
+    UPSTREAM_IS_LOOPBACK = ipaddress.ip_address(UPSTREAM_PARTS.hostname).is_loopback
+except ValueError:
+    UPSTREAM_IS_LOOPBACK = UPSTREAM_PARTS.hostname.lower() == "localhost"
+if UPSTREAM_PARTS.scheme == "http" and not UPSTREAM_IS_LOOPBACK:
+    raise ValueError("Non-loopback upstream APIs must use HTTPS")
+UPSTREAM_TIMEOUT = float(os.environ.get("MODELGUARD_UPSTREAM_TIMEOUT", "10"))
+if not 1 <= UPSTREAM_TIMEOUT <= 120:
+    raise ValueError("MODELGUARD_UPSTREAM_TIMEOUT must be from 1 to 120 seconds")
+UPSTREAM_TOKEN = os.environ.get("MODELGUARD_UPSTREAM_TOKEN", "")
+MOCK_UPSTREAM_SECRET = secrets.token_urlsafe(32)
 
 
 def validate_model(spec: object) -> dict:
@@ -192,6 +226,46 @@ def rate_check(client: str) -> tuple[bool, int, int]:
         return True, remaining, reset_after
 
 
+def _proxy_json_request(raw_body: bytes, internal_mock: bool = False) -> tuple[int, dict[str, str], bytes, float]:
+    """Forward raw JSON bytes to an explicitly allow-listed owner API; never follow redirects."""
+    parts = UPSTREAM_PARTS
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    headers = {"Content-Type": "application/json", "Accept": "application/json", "Content-Length": str(len(raw_body))}
+    if UPSTREAM_TOKEN:
+        headers["Authorization"] = f"Bearer {UPSTREAM_TOKEN}"
+    if internal_mock:
+        headers["X-ModelGuard-Internal"] = MOCK_UPSTREAM_SECRET
+    connection = (
+        http.client.HTTPSConnection(parts.hostname, port, timeout=UPSTREAM_TIMEOUT)
+        if parts.scheme == "https"
+        else http.client.HTTPConnection(parts.hostname, port, timeout=UPSTREAM_TIMEOUT)
+    )
+    started = time.perf_counter()
+    try:
+        connection.request("POST", target, body=raw_body, headers=headers)
+        response = connection.getresponse()
+        if response.status in (301, 302, 303, 307, 308):
+            response.read(4096)
+            error = json.dumps({"error": "Upstream redirects are disabled by ModelGuard"}).encode()
+            return 502, {"Content-Type": "application/json"}, error, (time.perf_counter() - started) * 1000
+        if response.length is not None and response.length > GATEWAY_MAX_RESPONSE_BYTES:
+            response.read(4096)
+            error = json.dumps({"error": "Upstream response exceeds configured gateway response limit"}).encode()
+            return 502, {"Content-Type": "application/json"}, error, (time.perf_counter() - started) * 1000
+        body = response.read(GATEWAY_MAX_RESPONSE_BYTES + 1)
+        if len(body) > GATEWAY_MAX_RESPONSE_BYTES:
+            error = json.dumps({"error": "Upstream response exceeds configured gateway response limit"}).encode()
+            return 502, {"Content-Type": "application/json"}, error, (time.perf_counter() - started) * 1000
+        result_headers = {"Content-Type": response.getheader("Content-Type", "application/json")}
+        retry_after = response.getheader("Retry-After")
+        if retry_after and retry_after.isdigit():
+            result_headers["Retry-After"] = retry_after
+        return response.status, result_headers, body, (time.perf_counter() - started) * 1000
+    finally:
+        connection.close()
+
+
 def math_ceil(val: float) -> int:
     i = int(val)
     return i + 1 if val > i else i
@@ -310,6 +384,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"events": events, "log_features": LOG_FEATURES})
             return
 
+        if path == "/api/gateway/status":
+            self.send(
+                200,
+                {
+                    "enabled": True,
+                    "upstream_mode": "local mock model API" if UPSTREAM_IS_MOCK else "owner-configured allow-listed API",
+                    "pass_through": True,
+                    "auth_required": bool(API_KEY),
+                    "rate_limit_rpm": protected_rpm,
+                    "request_limit_bytes": GATEWAY_MAX_REQUEST_BYTES,
+                    "response_limit_bytes": GATEWAY_MAX_RESPONSE_BYTES,
+                    "streaming": False,
+                },
+            )
+            return
+
         if path == "/api/health":
             self.send(
                 200,
@@ -344,14 +434,15 @@ class Handler(BaseHTTPRequestHandler):
         if length < 0:
             self.send(400, {"error": "invalid Content-Length header"})
             return
-        if length > MODEL_MAX_BYTES:
-            self.send(413, {"error": f"Request payload exceeds the {MODEL_MAX_BYTES:,} byte limit"})
+        body_limit = GATEWAY_MAX_REQUEST_BYTES if path == "/gateway/predict" else MODEL_MAX_BYTES
+        if length > body_limit:
+            self.send(413, {"error": f"Request payload exceeds the {body_limit:,} byte limit"})
             return
 
         raw_body = self.rfile.read(length) if length else b""
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
 
-        if path in ("/api/model/upload", "/api/model/reset", "/api/predict", "/api/parity"):
+        if path in ("/api/model/upload", "/api/model/reset", "/api/predict", "/api/parity", "/gateway/predict"):
             if not self._is_authorized():
                 with state_lock:
                     protected_stats["unauthorized"] += 1
@@ -391,6 +482,54 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(raw_body or b"{}")
         except Exception:
             self.send(400, {"error": "invalid JSON"})
+            return
+
+        if path == "/api/mock-upstream":
+            supplied = self.headers.get("X-ModelGuard-Internal", "")
+            if not UPSTREAM_IS_MOCK or not hmac.compare_digest(supplied, MOCK_UPSTREAM_SECRET):
+                self.send(403, {"error": "not a public model endpoint"})
+                return
+            features = data.get("features") if isinstance(data, dict) else None
+            try:
+                with state_lock:
+                    model_ref, session_ref = active_model, active_session
+                response = _infer_with_active(features, model_ref, session_ref)
+            except ValueError as exc:
+                self.send(422, {"error": str(exc)})
+                return
+            self.send(200, response)
+            return
+
+        if path == "/gateway/predict":
+            if not isinstance(data, dict):
+                self.send(422, {"error": "gateway request body must be a JSON object"})
+                return
+            request_id = str(uuid.uuid4())[:12]
+            allowed, remaining, reset_after = rate_check(client)
+            rate_headers = {"X-RateLimit-Limit": str(protected_rpm), "X-RateLimit-Remaining": str(remaining)}
+            if not allowed:
+                rate_headers["Retry-After"] = str(reset_after)
+                with state_lock:
+                    _record_audit(request_id, client, 429, "gateway_throttled", detail="request limit exceeded")
+                self.send(429, {"error": "ModelGuard request limit reached; no upstream request was sent", "request_id": request_id, "policy_action": "throttled"}, extra_headers={**rate_headers, "X-ModelGuard-Request-ID": request_id, "X-ModelGuard-Policy": "throttled"})
+                return
+            started = time.perf_counter()
+            try:
+                status, response_headers, response_body, upstream_ms = _proxy_json_request(raw_body, internal_mock=UPSTREAM_IS_MOCK)
+            except (OSError, http.client.HTTPException, TimeoutError) as exc:
+                with state_lock:
+                    protected_stats["alerts"] += 1
+                    _record_audit(request_id, client, 502, "upstream_unavailable", detail=type(exc).__name__)
+                self.send(502, {"error": "Configured model upstream is unavailable", "request_id": request_id, "policy_action": "upstream_error"}, extra_headers={"X-ModelGuard-Request-ID": request_id})
+                return
+            latency = round((time.perf_counter() - started) * 1000.0, 3)
+            with state_lock:
+                protected_stats["last_request"] = {"request_id": request_id, "latency_ms": latency, "upstream_latency_ms": round(upstream_ms, 3), "status_code": status, "policy_action": "pass_through", "model_id": active_model["model_id"]}
+                _record_audit(request_id, client, status, "gateway_pass_through" if 200 <= status < 300 else "upstream_status", latency_ms=latency, detail=f"upstream_ms={upstream_ms:.3f}")
+            headers = {**rate_headers, "X-ModelGuard-Request-ID": request_id, "X-ModelGuard-Policy": "pass-through"}
+            if response_headers.get("Retry-After"):
+                headers["Retry-After"] = response_headers["Retry-After"]
+            self.send(status, response_body, mime=response_headers.get("Content-Type", "application/json"), extra_headers=headers)
             return
 
         if path == "/api/model/reset":

@@ -387,7 +387,7 @@ btn.addEventListener('click', async () => {
       const headers = { 'Content-Type': 'application/json' };
       const apiKey = sessionStorage.getItem('modelguard_api_key');
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      const r = await fetch('/api/predict', {
+      const r = await fetch('/gateway/predict', {
         method: 'POST',
         headers,
         body: JSON.stringify({ features: modelInfo.model.input_defaults }),

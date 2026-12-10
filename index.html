@@ -215,10 +215,10 @@ export_sklearn_onnx(rf, ["open", "high", "low", "volume"], X_test, "my_stock_rf"
 
               <div class="api-call">
                 <span>LOCAL API EXAMPLE</span>
-                <code id="api-example-cmd">curl -X POST /api/predict -H "Content-Type: application/json" -d '{"features":[...]}'</code>
+                <code id="api-example-cmd">curl -X POST /gateway/predict -H "Content-Type: application/json" -d '{"features":[...]}'</code>
               </div>
               <pre class="python-snippet" id="api-python-cmd">import os, requests
-r = requests.post("http://127.0.0.1:8000/api/predict", json={"features": [...]})</pre>
+r = requests.post("http://127.0.0.1:8000/gateway/predict", json={"features": [...]})</pre>
 
               <div class="api-auth">
                 <div>

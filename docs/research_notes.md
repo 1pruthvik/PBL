@@ -1,7 +1,7 @@
 # ModelGuard Research Notes — Verified Format, Security, Detection & UI Review
 
 **Project:** Detection and Prevention of Unauthorized AI Model Extraction and Replication  
-**Review Date:** 2026-12-09  
+**Review Date:** 2026-12-09
 **Scope:** Authorized local experiments and pass-through model protection using locally owned models only.
 
 This document consolidates the verified external research for continuing ModelGuard beyond the initial `modelguard.linear.v1` prototype. Literature summaries and taxonomy background remain in [`literature-review.md`](literature-review.md); current prototype boundaries are in [`implementation-notes.md`](implementation-notes.md) and [`model-handoff.md`](model-handoff.md).

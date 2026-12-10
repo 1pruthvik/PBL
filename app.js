@@ -224,7 +224,7 @@ async function refreshAudit() {
 
 async function refreshDeployedModel() {
   try {
-    const info = await api('/api/model');
+    const [info, gateway] = await Promise.all([api('/api/model'), api('/api/gateway/status')]);
     const m = info.model;
     maxModelBytes = info.max_model_bytes || 5_000_000;
     $('#upload-limits-hint').textContent = `linear.v1 / onnx.v1 / .onnx · up to ${(maxModelBytes / 1_000_000).toFixed(1)} MB · ONNX Runtime ${info.onnx_available ? 'ready' : 'unavailable'}`;
@@ -238,7 +238,7 @@ async function refreshDeployedModel() {
     const rateLabel = info.protection.rate_limit_enabled ? `${info.protection.requests_per_minute} req/min` : 'Rate cap off';
     const st = info.protection.stats || {};
     const statsLabel = `${st.requests || 0} req · ${st.blocked || 0} blocked · ${st.alerts || 0} alerts`;
-    $('#deployed-policy').textContent = `Pass-through · ${rateLabel} · ${authLabel} (${statsLabel})`;
+    $('#deployed-policy').textContent = `Gateway: ${gateway.upstream_mode} · ${rateLabel} · ${authLabel} (${statsLabel})`;
     $('#deployed-persistence').textContent = info.persistence?.persisted
       ? 'Saved in local instance/'
       : 'In-memory demo teacher';
@@ -277,12 +277,12 @@ async function refreshDeployedModel() {
 
     const exampleVec = JSON.stringify(m.input_defaults || m.feature_names.map(() => 0));
     const authFlag = info.protection.auth_required ? ' -H "Authorization: Bearer $MODELGUARD_API_KEY"' : '';
-    $('#api-example-cmd').textContent = `curl -X POST /api/predict${authFlag} -H "Content-Type: application/json" -d '{"features":${exampleVec}}'`;
+    $('#api-example-cmd').textContent = `curl -X POST /gateway/predict${authFlag} -H "Content-Type: application/json" -d '{"features":${exampleVec}}'`;
     const pyHeader = info.protection.auth_required
       ? ', headers={"Authorization": f"Bearer {os.environ[\'MODELGUARD_API_KEY\']}"}'
       : '';
     if ($('#api-python-cmd')) {
-      $('#api-python-cmd').textContent = `import os, requests\nresp = requests.post("http://127.0.0.1:8000/api/predict", json={"features": ${exampleVec}}${pyHeader})\nprint(resp.json())  # use resp.json()["prediction"]`;
+      $('#api-python-cmd').textContent = `import os, requests\nresp = requests.post("http://127.0.0.1:8000/gateway/predict", json={"features": ${exampleVec}}${pyHeader})\nprint(resp.json())  # use resp.json()["prediction"]`;
     }
     $('#auth-status-hint').innerHTML = info.protection.auth_required
       ? 'Server enforces <code>MODELGUARD_API_KEY</code> bearer auth. Key is stored in this browser tab only.'
@@ -293,8 +293,8 @@ async function refreshDeployedModel() {
     } else {
       setModelStatus(
         info.is_uploaded
-          ? `Protected model loaded (${m.format}) · fingerprint ${m.model_id}. Predictions pass through unchanged.`
-          : 'Demo teacher is active. Upload a supported JSON or .onnx model to wrap your model in the protected API.',
+          ? `Protected model loaded (${m.format}) · fingerprint ${m.model_id}. Gateway: ${gateway.upstream_mode}; successful outputs pass through unchanged.`
+          : `Demo teacher is active. Gateway upstream: ${gateway.upstream_mode}. Upload a supported model to wrap your model in the protected API.`,
         info.is_uploaded ? 'ok' : ''
       );
     }
@@ -387,7 +387,7 @@ $('#predict-model').addEventListener('click', async () => {
   const out = $('#inference-result');
   out.textContent = 'Calling the protected model…';
   try {
-    const response = await api('/api/predict', { features: values });
+    const response = await api('/gateway/predict', { features: values });
     out.textContent = JSON.stringify(response, null, 2);
     setModelStatus(
       `Prediction completed · policy: ${response.policy_action} · request ID ${response.request_id} (${response.latency_ms} ms).`,
