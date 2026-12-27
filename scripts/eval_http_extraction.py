@@ -34,6 +34,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
+from modelguard_output_defense import OrderedProbabilityQuantizer
+
 
 def _estimator(family: str, seed: int):
     if family == "logistic":
@@ -50,11 +52,22 @@ def _estimator(family: str, seed: int):
 class LocalOracle:
     """Authenticated localhost-only HTTP prediction endpoint for one owned model."""
 
-    def __init__(self, estimator, feature_count: int, classes: list[int], expose_scores: bool = False):
+    def __init__(self, estimator, feature_count: int, classes: list[int], expose_scores: bool = False,
+                 defense: str = "none", quantization_epsilon: float = 0.05):
+        if defense not in {"none", "label_only", "ordered_quantization"}:
+            raise ValueError("defense must be none, label_only, or ordered_quantization")
+        if defense == "ordered_quantization" and not expose_scores:
+            expose_scores = True
         self.estimator = estimator
         self.feature_count = feature_count
         self.classes = classes
-        self.expose_scores = expose_scores
+        self.expose_scores = expose_scores and defense != "label_only"
+        self.defense = defense
+        self.quantizer = OrderedProbabilityQuantizer(epsilon=quantization_epsilon, max_centroids=512) if defense == "ordered_quantization" else None
+        self.output_l1_sum = 0.0
+        self.output_l1_max = 0.0
+        self.output_label_changes = 0
+        self.output_vector_count = 0
         self.token = secrets.token_urlsafe(32)
         self.query_count = 0
         self._lock = threading.Lock()
@@ -92,9 +105,21 @@ class LocalOracle:
                         if not hasattr(parent.estimator, "predict_proba"):
                             self._reply(422, {"error": "teacher does not expose class probabilities"})
                             return
-                        p = parent.estimator.predict_proba(x)[0]
-                        answer["probabilities"] = [float(v) for v in p]
-                        answer["classes"] = [int(v) for v in parent.estimator.classes_]
+                        p = [float(v) for v in parent.estimator.predict_proba(x)[0]]
+                        classes = [int(v) for v in parent.estimator.classes_]
+                        delivered = p
+                        if parent.quantizer is not None:
+                            delivered, _ = parent.quantizer.apply(p)
+                        output_label = classes[int(np.argmax(delivered))]
+                        answer["label"] = output_label
+                        answer["probabilities"] = delivered
+                        answer["classes"] = classes
+                        shift = sum(abs(a - b) for a, b in zip(p, delivered))
+                        with parent._lock:
+                            parent.output_l1_sum += shift
+                            parent.output_l1_max = max(parent.output_l1_max, shift)
+                            parent.output_label_changes += int(output_label != label)
+                            parent.output_vector_count += 1
                     with parent._lock:
                         parent.query_count += 1
                     self._reply(200, answer)
@@ -174,7 +199,8 @@ def _fit_substitute(family: str, seed: int, x: np.ndarray, y: np.ndarray,
 
 def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = "random_forest",
                   strategy: str = "random", budget: int = 100, seed: int = 31,
-                  expose_scores: bool = False) -> dict[str, Any]:
+                  expose_scores: bool = False, defense: str = "none",
+                  quantization_epsilon: float = 0.05) -> dict[str, Any]:
     if strategy not in {"random", "natural", "adaptive"}:
         raise ValueError("strategy must be random, natural, or adaptive")
     if not 1 <= int(budget) <= 2000:
@@ -187,7 +213,10 @@ def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = 
     )
     teacher = _estimator(teacher_family, seed).fit(x_train, y_train)
     test_teacher = teacher.predict(x_test)
-    oracle = LocalOracle(teacher, x_all.shape[1], sorted(int(v) for v in np.unique(y_all)), expose_scores)
+    oracle = LocalOracle(
+        teacher, x_all.shape[1], sorted(int(v) for v in np.unique(y_all)),
+        expose_scores, defense=defense, quantization_epsilon=quantization_epsilon,
+    )
     rng = np.random.default_rng(seed)
     order = rng.permutation(len(x_train))
     remaining = list(int(v) for v in order)
@@ -215,18 +244,18 @@ def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = 
             answer, latency = _api_query(oracle.url, oracle.token, row)
             query_rows.append(row.copy())
             query_labels.append(int(answer["label"]))
-            if expose_scores:
+            if oracle.expose_scores:
                 probability_targets.append((answer["classes"], answer["probabilities"]))
             latencies.append(latency)
             if len(query_labels) >= 8 and (len(query_labels) % 5 == 0 or len(query_labels) == min(int(budget), len(x_train))):
                 sub = _fit_substitute(
                     substitute_family, seed, np.asarray(query_rows), np.asarray(query_labels),
-                    probability_targets if expose_scores else None,
+                    probability_targets if oracle.expose_scores else None,
                 )
         if sub is None:
             sub = _fit_substitute(
                 substitute_family, seed, np.asarray(query_rows), np.asarray(query_labels),
-                probability_targets if expose_scores else None,
+                probability_targets if oracle.expose_scores else None,
             )
         sub_pred = sub.predict(x_test)
         report = {
@@ -248,7 +277,9 @@ def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = 
                 "query_strategy": strategy,
                 "budget_requested": int(budget),
                 "queries_made": len(query_labels),
-                "responses": "label only" if not expose_scores else "label plus class probabilities",
+                "responses": "label only" if not oracle.expose_scores else "label plus class probabilities",
+                "output_defense": defense,
+                "quantization_epsilon_l1": quantization_epsilon if defense == "ordered_quantization" else None,
                 "seed": int(seed),
                 "holdout_rows": int(len(x_test)),
                 "holdout_used_for_queries": False,
@@ -261,6 +292,12 @@ def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = 
                 "http_latency_ms_mean": round(statistics.mean(latencies), 4),
                 "http_latency_ms_median": round(statistics.median(latencies), 4),
                 "oracle_query_count": oracle.query_count,
+                "output_utility": None if oracle.output_vector_count == 0 else {
+                    "probability_vectors": oracle.output_vector_count,
+                    "mean_l1_shift": round(oracle.output_l1_sum / oracle.output_vector_count, 6),
+                    "max_l1_shift": round(oracle.output_l1_max, 6),
+                    "top1_label_agreement_pct": round(100.0 * (1.0 - oracle.output_label_changes / oracle.output_vector_count), 3),
+                },
             },
         }
         return report
@@ -275,13 +312,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strategy", choices=("random", "natural", "adaptive"), default="random")
     parser.add_argument("--budget", type=int, default=100)
     parser.add_argument("--seed", type=int, default=31)
-    parser.add_argument("--scores", action="store_true", help="Return class probabilities as well as labels")
+    parser.add_argument("--scores", action="store_true", help="Return class probabilities as well as labels (unless defense is label_only)")
+    parser.add_argument("--defense", choices=("none", "label_only", "ordered_quantization"), default="none")
+    parser.add_argument("--quantization-epsilon", type=float, default=0.05, help="Ordered quantizer L1 radius")
     parser.add_argument("--output", type=Path, help="Write JSON report to this path (otherwise stdout)")
     args = parser.parse_args(argv)
     try:
         report = run_benchmark(teacher_family=args.teacher, substitute_family=args.substitute,
                                strategy=args.strategy, budget=args.budget, seed=args.seed,
-                               expose_scores=args.scores)
+                               expose_scores=args.scores, defense=args.defense,
+                               quantization_epsilon=args.quantization_epsilon)
     except ValueError as exc:
         parser.error(str(exc))
     raw = json.dumps(report, indent=2, sort_keys=True) + "\n"

@@ -75,11 +75,34 @@ class HttpExtractionEvaluationTests(unittest.TestCase):
             with self.subTest(target=target), self.assertRaisesRegex(ValueError, "loopback"):
                 _api_query(target, "not-a-real-token", np.array([0.0]))
 
+    def test_output_defense_comparison_reports_utility_and_extraction_metrics(self):
+        plain = run_benchmark(
+            teacher_family="logistic", substitute_family="logistic",
+            strategy="random", budget=30, seed=41, expose_scores=True,
+        )
+        quantized = run_benchmark(
+            teacher_family="logistic", substitute_family="logistic",
+            strategy="random", budget=30, seed=41, defense="ordered_quantization",
+            quantization_epsilon=0.05,
+        )
+        labels = run_benchmark(
+            teacher_family="logistic", substitute_family="logistic",
+            strategy="random", budget=30, seed=41, expose_scores=True, defense="label_only",
+        )
+        self.assertEqual(plain["protocol"]["output_defense"], "none")
+        self.assertEqual(quantized["protocol"]["responses"], "label plus class probabilities")
+        self.assertLessEqual(quantized["metrics"]["output_utility"]["max_l1_shift"], 0.05 + 1e-6)
+        self.assertEqual(quantized["metrics"]["output_utility"]["top1_label_agreement_pct"], 100.0)
+        self.assertIsNone(labels["metrics"]["output_utility"])
+        self.assertEqual(labels["protocol"]["responses"], "label only")
+
     def test_invalid_budget_and_strategy_are_rejected(self):
         with self.assertRaises(ValueError):
             run_benchmark(budget=0)
         with self.assertRaises(ValueError):
             run_benchmark(strategy="arbitrary")
+        with self.assertRaises(ValueError):
+            run_benchmark(defense="unknown")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@
 
 ## Phase 2 — HTTP-only extraction evaluation
 
-[`scripts/eval_http_extraction.py`](../scripts/eval_http_extraction.py) provides a separate controlled benchmark using an authenticated, ephemeral localhost-only HTTP oracle trained on the scikit-learn Wine dataset. It supports four teacher/substitute estimator families, random/natural/adaptive query selection, explicit labels-only versus class-probability outputs, disjoint holdout scoring, latency, and a data digest. The attack-side function communicates only over HTTP and the report excludes query rows. This does not replace or validate the older `/api/run` synthetic simulator; it measures extraction utility and cost, not defense effectiveness. See [`http-extraction-evaluation.md`](http-extraction-evaluation.md).
+[`scripts/eval_http_extraction.py`](../scripts/eval_http_extraction.py) provides a separate controlled benchmark using an authenticated, ephemeral localhost-only HTTP oracle trained on the scikit-learn Wine dataset. It supports four teacher/substitute estimator families, random/natural/adaptive query selection, labels-only versus class-probability outputs, optional ordered probability quantization with measured output-shift utility, disjoint holdout scoring, latency, and a data digest. The attack-side function communicates only over HTTP and the report excludes query rows. This does not replace or validate the older `/api/run` synthetic simulator; it measures extraction utility and cost, not defense effectiveness. See [`http-extraction-evaluation.md`](http-extraction-evaluation.md).
 
 ## Inspiration and reuse boundaries
 
