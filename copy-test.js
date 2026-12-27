@@ -102,6 +102,13 @@
         ? `The honest-use example was paused after ${count} answers. Honest people can be stopped by mistake.`
         : `The honest-use example was not stopped. It received ${count} answers; no copying score is measured for this short ordinary-use example.`;
     }
+    if (scenario === 'extraction') {
+      const observed = Number.isInteger(run?.requests_observed) ? run.requests_observed : count;
+      if (!protectionOn) return `With protection off, the extraction-style test received ${count} model answers.`;
+      return run.stopped
+        ? `The calibrated monitor blocked this systematic extraction-style pattern after observing ${observed} requests; the model answered ${count}. A signal is not proof of a person's intent.`
+        : `The calibrated monitor did not block this extraction-style pattern. It received ${count} model answers; this test cannot guarantee every attempt will be caught.`;
+    }
     if (!protectionOn) return `With protection off, the test kept answering and returned ${count} answers.`;
     return run.stopped
       ? `The calibrated check stopped this question pattern after ${count} answers. This is a risk signal, not proof of misuse.`

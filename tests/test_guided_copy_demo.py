@@ -36,10 +36,10 @@ class GuidedCopyDemoApiTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, json.loads(error.read() or b"{}")
 
-    def test_all_three_asker_scenarios_are_isolated_and_require_no_operator_key(self):
+    def test_all_four_request_patterns_are_isolated_and_require_no_operator_key(self):
         original_policy = dict(server.state["policy"])
         original_model = server.active_model
-        for scenario in ("honest", "random", "careful"):
+        for scenario in ("honest", "random", "careful", "extraction"):
             with self.subTest(scenario=scenario):
                 status, result = self.call(scenario)
                 self.assertEqual(status, 200)
@@ -53,6 +53,13 @@ class GuidedCopyDemoApiTests(unittest.TestCase):
                     self.assertIsNone(result["protection_on"]["copy_agreement_pct"])
                 else:
                     self.assertIsInstance(result["protection_on"]["copy_agreement_pct"], (int, float))
+                if scenario == "extraction":
+                    self.assertEqual(result["protection_on"]["strategy"], "systematic")
+                    self.assertTrue(result["protection_on"]["flagged"])
+                    self.assertTrue(result["protection_on"]["stopped"])
+                    self.assertEqual(result["protection_on"]["action"], "blocked by calibrated monitor")
+                    self.assertFalse(result["protection_off"]["flagged"])
+                    self.assertGreater(result["protection_off"]["queries_answered"], result["protection_on"]["queries_answered"])
                 self.assertEqual(server.state["policy"], original_policy)
                 self.assertIs(server.active_model, original_model)
 
