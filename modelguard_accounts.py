@@ -668,6 +668,7 @@ class AccountStore:
         *,
         origin_id: str | None = None,
         origin_daily_limit: int | None = None,
+        model_daily_limit: int | None = None,
     ) -> tuple[bool, str, int]:
         """Atomically apply rolling account and optional shared-source budgets.
 
@@ -694,6 +695,15 @@ class AccountStore:
                 (account_id, now - 60),
             ).fetchone()[0]
             origin_hash = hashlib.sha256(str(origin_id).encode("utf-8")).hexdigest() if origin_id else None
+            model_cap = max(1, int(model_daily_limit)) if model_daily_limit is not None else None
+            if model_cap is not None:
+                model_count = db.execute(
+                    "SELECT COUNT(*) FROM account_queries WHERE model_id=? AND created_at>?",
+                    (model_id, now - 86400),
+                ).fetchone()[0]
+                if model_count >= model_cap:
+                    db.execute("ROLLBACK")
+                    return False, "model_daily_limit", 0
             origin_cap = self.daily_limit if origin_daily_limit is None else max(1, int(origin_daily_limit))
             if origin_hash:
                 origin_count = db.execute(

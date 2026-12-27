@@ -87,6 +87,11 @@ IS_PRODUCTION = (
     or _parse_bool_env("MODELGUARD_PRODUCTION", False)
 )
 TRUST_PROXY = _parse_bool_env("MODELGUARD_TRUST_PROXY", False)
+TRUSTED_PROXY_NETWORKS = tuple(
+    ipaddress.ip_network(value.strip(), strict=False)
+    for value in os.environ.get("MODELGUARD_TRUSTED_PROXIES", "").split(",")
+    if value.strip()
+)
 MODEL_MAX_BYTES = _parse_int_env("MODELGUARD_MAX_MODEL_BYTES", 5_000_000, 10_000, 20_000_000)
 LINEAR_MAX_BYTES = min(1_000_000, MODEL_MAX_BYTES)
 MAX_FEATURES = _parse_int_env("MODELGUARD_MAX_FEATURES", 128, 1, 1024)
@@ -95,6 +100,8 @@ LOG_FEATURES = _parse_bool_env("MODELGUARD_LOG_FEATURES", False)
 API_KEY = os.environ.get("MODELGUARD_API_KEY", "")
 ACCOUNT_ADMIN_KEY = os.environ.get("MODELGUARD_ADMIN_KEY", "")
 ACCOUNT_DAILY_QUERY_LIMIT = _parse_int_env("MODELGUARD_ACCOUNT_DAILY_QUERIES", 40, 1, 10000)
+ACCOUNT_ORIGIN_DAILY_QUERY_LIMIT = _parse_int_env("MODELGUARD_ORIGIN_DAILY_QUERIES", max(200, ACCOUNT_DAILY_QUERY_LIMIT), ACCOUNT_DAILY_QUERY_LIMIT, 1_000_000)
+ACCOUNT_MODEL_DAILY_QUERY_LIMIT = _parse_int_env("MODELGUARD_MODEL_DAILY_QUERIES", 10000, 1, 10_000_000)
 ACCOUNT_MINUTE_QUERY_LIMIT = _parse_int_env("MODELGUARD_ACCOUNT_MINUTE_QUERIES", 12, 1, 600)
 ACCOUNT_COOKIE_SECURE = _parse_bool_env("MODELGUARD_COOKIE_SECURE", IS_PRODUCTION)
 DB_PATH_RAW = os.environ.get("MODELGUARD_DB_PATH", "").strip()
@@ -498,11 +505,25 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def _client_ip(self) -> str:
-        if TRUST_PROXY:
-            fwd = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-            if fwd:
-                return fwd
-        return self.client_address[0] if self.client_address else "local-client"
+        peer = self.client_address[0] if self.client_address else "local-client"
+        if not TRUST_PROXY or not TRUSTED_PROXY_NETWORKS:
+            return peer
+        try:
+            peer_ip = ipaddress.ip_address(peer)
+            if not any(peer_ip in network for network in TRUSTED_PROXY_NETWORKS):
+                return peer
+            forwarded = self.headers.get("X-Forwarded-For", "")
+            chain = [ipaddress.ip_address(part.strip()) for part in forwarded.split(",") if part.strip()]
+            # Walk from the socket peer toward the client; the first untrusted hop is
+            # the client identity. Ignore malformed chains rather than trusting them.
+            hop = peer_ip
+            for candidate in reversed(chain):
+                if not any(hop in network for network in TRUSTED_PROXY_NETWORKS):
+                    break
+                hop = candidate
+            return str(hop)
+        except ValueError:
+            return peer
 
     def _is_authorized(self) -> bool:
         if not API_KEY:
@@ -606,6 +627,8 @@ class Handler(BaseHTTPRequestHandler):
                 "models": enriched,
                 "limits": {
                     "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
+                    "origin_daily_limit": ACCOUNT_ORIGIN_DAILY_QUERY_LIMIT,
+                    "model_daily_limit": ACCOUNT_MODEL_DAILY_QUERY_LIMIT,
                     "minute_limit": ACCOUNT_MINUTE_QUERY_LIMIT,
                     "throttle_minute_limit": RISK_THROTTLE_MINUTE_LIMIT,
                 },
@@ -901,10 +924,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(422, {"error": f"text exceeds the {adapter.max_chars}-character limit."})
                     return
                 effective_minute = min(ACCOUNT_MINUTE_QUERY_LIMIT, RISK_THROTTLE_MINUTE_LIMIT) if user.get("risk_level") == "throttle" else ACCOUNT_MINUTE_QUERY_LIMIT
-                allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute, origin_id=client, origin_daily_limit=ACCOUNT_DAILY_QUERY_LIMIT)
+                allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute, origin_id=client, origin_daily_limit=ACCOUNT_ORIGIN_DAILY_QUERY_LIMIT, model_daily_limit=ACCOUNT_MODEL_DAILY_QUERY_LIMIT)
                 if not allowed:
-                    code = 429 if reason in ("daily_limit", "minute_limit", "origin_daily_limit") else 403
-                    detail = "Your rolling 24-hour demo limit is reached." if reason in ("daily_limit", "origin_daily_limit") else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
+                    code = 429 if reason in ("daily_limit", "minute_limit", "origin_daily_limit", "model_daily_limit") else 403
+                    detail = "Your rolling 24-hour demo limit is reached." if reason in ("daily_limit", "origin_daily_limit", "model_daily_limit") else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
                     self.send(code, {"error": detail, "reason": reason, "queries_remaining": remaining})
                     return
                 use_quantizer = TEXT_QUANTIZER if (TEXT_QUANTIZER is not None and spec.post_processing == "softmax") else None
@@ -959,16 +982,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             model_ref = default_model if model_id == "student-outcome-demo" else account_demo_formula
             session_ref = None if model_id == "student-outcome-demo" else account_demo_formula_session
-            try:
-                result = _infer_with_active(features_in, model_ref, session_ref)
-            except ValueError as exc:
-                self.send(422, {"error": str(exc)})
-                return
             effective_minute = min(ACCOUNT_MINUTE_QUERY_LIMIT, RISK_THROTTLE_MINUTE_LIMIT) if user.get("risk_level") == "throttle" else ACCOUNT_MINUTE_QUERY_LIMIT
-            allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute, origin_id=client, origin_daily_limit=ACCOUNT_DAILY_QUERY_LIMIT)
+            allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute, origin_id=client, origin_daily_limit=ACCOUNT_ORIGIN_DAILY_QUERY_LIMIT, model_daily_limit=ACCOUNT_MODEL_DAILY_QUERY_LIMIT)
             if not allowed:
-                code = 429 if reason in ("daily_limit", "minute_limit", "origin_daily_limit") else 403
-                detail = "Your rolling 24-hour demo limit is reached." if reason in ("daily_limit", "origin_daily_limit") else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
+                code = 429 if reason in ("daily_limit", "minute_limit", "origin_daily_limit", "model_daily_limit") else 403
+                detail = "Your rolling 24-hour demo limit is reached." if reason in ("daily_limit", "origin_daily_limit", "model_daily_limit") else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
                 self.send(code, {"error": detail, "reason": reason, "queries_remaining": remaining})
                 return
             with account_monitor_lock:
@@ -992,6 +1010,11 @@ class Handler(BaseHTTPRequestHandler):
                     risk_reason = None
             if risk_level == "review":
                 self.send(403, {"error": "Repeated or tightly clustered queries triggered a temporary review hold. This can be a false alarm; you can submit a review request below or ask an operator to restore access.", "account_status": "review", "review_reason": risk_reason, "monitor_score": score})
+                return
+            try:
+                result = _infer_with_active(features_in, model_ref, session_ref)
+            except ValueError as exc:
+                self.send(422, {"error": str(exc)})
                 return
             self.send(200, {"model_id": model_id, "model_name": model_ref["name"], "prediction": result,
                             "queries_remaining": remaining, "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
@@ -1126,10 +1149,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
             monitor_result = {"alert": False, "score": 0.0, "reason": None}
             query_features = data.get("features")
-            if state["policy"]["pattern_detect"] and isinstance(query_features, list) and query_features and all(
-                isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
-                for value in query_features
-            ):
+            monitored_schema = (
+                isinstance(query_features, list)
+                and len(query_features) == len(active_model.get("feature_names", []))
+                and bool(query_features)
+                and all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)) for value in query_features)
+            )
+            if "features" in data and not monitored_schema:
+                self.send(422, {"error": "Gateway feature payload does not match the monitored numeric model schema; use the model's declared feature vector or a route-specific adapter."})
+                return
+            if state["policy"]["pattern_detect"] and monitored_schema:
                 with state_lock:
                     monitor_result = traffic_monitor.observe(
                         client,
@@ -1168,6 +1197,10 @@ class Handler(BaseHTTPRequestHandler):
                 else ("output-quantization" if response_headers.get("X-ModelGuard-Output-Defense") else "pass-through")
             )
             headers = {**rate_headers, "X-ModelGuard-Request-ID": request_id, "X-ModelGuard-Policy": policy_name}
+            if not monitored_schema:
+                headers["X-ModelGuard-Monitoring"] = "not-monitored-schema"
+            else:
+                headers["X-ModelGuard-Monitoring"] = "numeric-feature-vector"
             if monitor_result["alert"]:
                 headers["X-ModelGuard-Monitor-Score"] = str(monitor_result["score"])
             if response_headers.get("Retry-After"):
@@ -1335,10 +1368,28 @@ class Handler(BaseHTTPRequestHandler):
 
             started = time.perf_counter()
             x = data.get("features")
-            try:
+            with state_lock:
+                model_ref = active_model
+                session_ref = active_session
+            mon_result = {"alert": False, "score": 0.0, "reason": None}
+            monitored_schema = (
+                isinstance(x, list)
+                and len(x) == len(model_ref.get("feature_names", []))
+                and bool(x)
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in x)
+            )
+            if state["policy"]["pattern_detect"] and monitored_schema:
                 with state_lock:
-                    model_ref = active_model
-                    session_ref = active_session
+                    rpm_ratio = (protected_rpm - remaining) / max(1, protected_rpm)
+                    mon_result = traffic_monitor.observe(client, [float(v) for v in x], rpm_ratio=rpm_ratio)
+                    if mon_result["alert"]:
+                        protected_stats["alerts"] += 1
+                        if state["policy"].get("block_flagged"):
+                            protected_stats["blocked"] += 1
+                            _record_audit(request_id, client, 429, "blocked_by_pattern_monitor", model_id=model_ref["model_id"], detail=mon_result.get("reason"))
+                            self.send(429, {"error": f"Blocked by query-pattern protection ({mon_result['reason']}). Output not returned.", "request_id": request_id, "policy_action": "blocked_by_pattern_monitor", "monitor_score": mon_result["score"], "retry_after_seconds": reset_after}, extra_headers={**rate_headers, "Retry-After": str(reset_after)})
+                            return
+            try:
                 out = _infer_with_active(x, model_ref, session_ref)
             except ValueError as exc:
                 with state_lock:
@@ -1356,37 +1407,6 @@ class Handler(BaseHTTPRequestHandler):
                         _record_audit(request_id, client, 502, "output_defense_schema_error", model_id=model_ref["model_id"], detail=str(exc))
                     self.send(502, {"error": "Model output did not satisfy the configured probability-vector defense contract", "request_id": request_id, "policy_action": "defense_schema_error"}, extra_headers=rate_headers)
                     return
-
-            mon_result = {"alert": False}
-            with state_lock:
-                if state["policy"]["pattern_detect"] and isinstance(x, list):
-                    rpm_ratio = (protected_rpm - remaining) / max(1, protected_rpm)
-                    mon_result = traffic_monitor.observe(client, [float(v) for v in x], rpm_ratio=rpm_ratio)
-                    if mon_result["alert"]:
-                        protected_stats["alerts"] += 1
-                        if state["policy"].get("block_flagged"):
-                            protected_stats["blocked"] += 1
-                            _record_audit(
-                                request_id,
-                                client,
-                                429,
-                                "blocked_by_pattern_monitor",
-                                model_id=model_ref["model_id"],
-                                detail=mon_result.get("reason"),
-                            )
-                            block_headers = {**rate_headers, "Retry-After": str(reset_after)}
-                            self.send(
-                                429,
-                                {
-                                    "error": f"Blocked by query-pattern protection ({mon_result['reason']}). Output not returned.",
-                                    "request_id": request_id,
-                                    "policy_action": "blocked_by_pattern_monitor",
-                                    "monitor_score": mon_result["score"],
-                                    "retry_after_seconds": reset_after,
-                                },
-                                extra_headers=block_headers,
-                            )
-                            return
 
             action_label = "pass_through_flagged" if mon_result["alert"] else "pass_through"
             latency = round((time.perf_counter() - started) * 1000.0, 3)

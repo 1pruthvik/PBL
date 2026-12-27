@@ -17,7 +17,8 @@ Optional environment variables (validated on startup):
 - `PORT`: TCP port `1..65535` (default `8000`)
 - `MODELGUARD_API_KEY`: optional bearer key required on model upload/reset, protected prediction, gateway, parity, audit, and the extraction research state/run/reset endpoints (never embedded in browser code or returned by status endpoints)
 - `MODELGUARD_ADMIN_KEY`: separate operator bearer key for account review and policy changes (`/api/admin/*`, `POST /api/policy`); active admin-role sessions are also accepted. Keep it server-side only.
-- `MODELGUARD_ACCOUNT_DAILY_QUERIES`, `MODELGUARD_ACCOUNT_MINUTE_QUERIES`: per-account demo limits (defaults 40 per rolling 24 hours and 12 per minute); API account predictions also share a persisted rolling daily budget per source address across accounts.
+- `MODELGUARD_ACCOUNT_DAILY_QUERIES`, `MODELGUARD_ACCOUNT_MINUTE_QUERIES`: per-account demo limits (defaults 40 per rolling 24 hours and 12 per minute); `MODELGUARD_ORIGIN_DAILY_QUERIES` configures a separate, larger shared-origin cap (default 200/day) and `MODELGUARD_MODEL_DAILY_QUERIES` a global per-model cap (default 10,000/day). Only a hashed source reference is persisted.
+- `MODELGUARD_TRUST_PROXY=true` only enables proxy identity resolution when the direct socket peer matches a CIDR in `MODELGUARD_TRUSTED_PROXIES`; leave unset/false if the application is not behind a controlled proxy.
 - `MODELGUARD_COOKIE_SECURE`: set `true` when served through HTTPS to mark account session cookies Secure (default `false` for local HTTP demo only)
 - `MODELGUARD_RPM`: per-client requests-per-minute cap `1..6000` (default `120`)
 - `MODELGUARD_MAX_MODEL_BYTES`: max upload size in bytes `10000..20000000` (default `5000000`)
