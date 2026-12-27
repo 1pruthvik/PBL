@@ -4,42 +4,51 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f0efe9">
-  <meta name="description" content="ModelGuard — local research bench for model protection, pass-through parity verification, and extraction monitoring">
-  <title>ModelGuard — Research Bench</title>
+  <meta name="description" content="ModelGuard — simple protection layer for any AI model API">
+  <title>ModelGuard — How Protection Works</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    .overline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .eyebrow-index { display: inline-flex !important; align-items: center; justify-content: center; width: auto !important; min-width: 24px; height: 20px; padding: 0 7px !important; position: static !important; line-height: 1; white-space: nowrap; }
+    .dev-drawer { margin-top: 10px; font-size: 12px; color: #555; }
+    .dev-drawer summary { cursor: pointer; font-weight: 600; color: #444; }
+    .dev-drawer .api-call, .dev-drawer .python-snippet, .dev-drawer .api-auth { margin-top: 10px; }
+    .tol-drawer { display: inline-flex; align-items: center; gap: 8px; }
+    .tol-drawer summary { cursor: pointer; font-size: 12px; color: #555; font-weight: 600; }
+    .tol-fields { display: flex; gap: 8px; margin-top: 6px; }
+  </style>
 </head>
 <body class="bench">
   <div class="app-shell">
-    <aside class="sidebar" id="sidebar" aria-label="Lab navigation">
+    <aside class="sidebar" id="sidebar" aria-label="Navigation">
       <a class="brand" href="/">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-4.8 11.8-11 14-6.2-2.2-11-7-11-14V7l11-4Z"/><path d="m11 16 3.3 3.2 6.7-7"/></svg>
         </span>
-        <span>MODEL<span class="brand-accent">GUARD</span><small>RESEARCH BENCH / 01</small></span>
+        <span>MODEL<span class="brand-accent">GUARD</span><small>SAFETY LAYER</small></span>
       </a>
-      <div class="side-caption">LAB MODULES <span>05</span></div>
+      <div class="side-caption">MENU</div>
       <nav>
-        <a class="nav-item selected" href="/"><span class="nav-glyph" aria-hidden="true">▦</span>System overview <b>01</b></a>
-        <a class="nav-item" href="#model-management"><span class="nav-glyph" aria-hidden="true">⇧</span>Model intake <b>02</b></a>
-        <a class="nav-item" href="#parity-section"><span class="nav-glyph" aria-hidden="true">≡</span>Parity &amp; audit <b>03</b></a>
-        <a class="nav-item" href="#experiments"><span class="nav-glyph" aria-hidden="true">⌁</span>Extraction study <b>04</b></a>
-        <a class="nav-item" href="protection.html"><span class="nav-glyph" aria-hidden="true">⛨</span>Defense walkthrough <i class="new-dot"></i></a>
-        <a class="nav-item" href="account.html"><span class="nav-glyph" aria-hidden="true">♙</span>Demo user accounts</a>
-        <a class="nav-item" href="docs/research_notes.md"><span class="nav-glyph" aria-hidden="true">▤</span>Research notes <span class="arrow" aria-hidden="true">↗</span></a>
+        <a class="nav-item" href="account.html"><span class="nav-glyph" aria-hidden="true">♙</span>Try AI models</a>
+        <a class="nav-item selected" href="/"><span class="nav-glyph" aria-hidden="true">▦</span>How it works <b>01</b></a>
+        <a class="nav-item" href="#model-management"><span class="nav-glyph" aria-hidden="true">⇧</span>Add your model <b>02</b></a>
+        <a class="nav-item" href="#parity-section"><span class="nav-glyph" aria-hidden="true">≡</span>Check answers <b>03</b></a>
+        <a class="nav-item" href="#experiments"><span class="nav-glyph" aria-hidden="true">⌁</span>Practice copy test <b>04</b></a>
+        <a class="nav-item" href="protection.html"><span class="nav-glyph" aria-hidden="true">⛨</span>3D walkthrough <i class="new-dot"></i></a>
       </nav>
       <div class="sidebar-bottom">
         <div class="environment">
           <span class="env-icon" aria-hidden="true">✓</span>
           <div>
-            <b>AUTHORIZED SANDBOX</b>
-            <p>Owner-authorized APIs only. Synthetic study model remains isolated.</p>
+            <b>LOCAL &amp; PRIVATE</b>
+            <p>Runs on your computer. Your models stay behind the server.</p>
           </div>
         </div>
         <div class="user-profile">
           <div class="user-avatar" aria-hidden="true">MG</div>
-          <div><b>LOCAL INSTANCE</b><small>Research mode / local-only</small></div>
+          <div><b>ModelGuard</b><small>Local demo</small></div>
         </div>
       </div>
     </aside>
@@ -47,10 +56,10 @@
     <main class="main">
       <header class="topbar">
         <button class="mobile-menu" id="menu" type="button" aria-label="Toggle navigation menu" aria-expanded="false">☰</button>
-        <div class="breadcrumbs"><span class="crumb-signal" aria-hidden="true"></span>LAB / <b>MODEL SECURITY</b> <span class="crumb-sep">—</span> OVERVIEW</div>
+        <div class="breadcrumbs"><span class="crumb-signal" aria-hidden="true"></span><b>MODELGUARD</b> <span class="crumb-sep">—</span> HOW PROTECTION WORKS</div>
         <div class="header-right">
-          <span class="live-status" aria-live="polite"><i aria-hidden="true"></i><span id="api-status">Connecting to local model</span></span>
-          <a class="top-action" href="protection.html">OPEN 3D WALKTHROUGH <span aria-hidden="true">↗</span></a>
+          <span class="live-status" aria-live="polite"><i aria-hidden="true"></i><span id="api-status">Connecting…</span></span>
+          <a class="top-action" href="account.html">TRY AI MODELS <span aria-hidden="true">→</span></a>
           <div class="user-avatar small-avatar" aria-hidden="true">MG</div>
         </div>
       </header>
@@ -58,19 +67,19 @@
       <div class="page">
         <section class="hero">
           <div class="hero-copy">
-            <div class="overline"><span class="eyebrow-index">01</span> LOCAL MODEL SECURITY WORKSPACE</div>
-            <h1>Model protection, locally.</h1>
-            <p class="hero-description">Deploy an owned model behind a controlled API. Review requests, check output parity, and run experiments against the isolated synthetic study model.</p>
+            <div class="overline"><span class="eyebrow-index">01</span> WORKS WITH ANY MODEL</div>
+            <h1>Protect any AI model from being copied.</h1>
+            <p class="hero-description">Put a simple safety checkpoint in front of your model. It checks who is asking, limits how fast they can ask, watches for copying patterns, and keeps your model files private on the server.</p>
             <div class="hero-buttons">
-              <a class="button-primary" href="#model-management">Deploy a model <span aria-hidden="true">→</span></a>
-              <a class="button-secondary" href="protection.html">View request flow</a>
+              <a class="button-primary" href="account.html">Try AI models <span aria-hidden="true">→</span></a>
+              <a class="button-secondary" href="#model-management">Add your own model</a>
             </div>
-            <div class="hero-note">Owned models only · Original inference outputs are not modified</div>
+            <div class="hero-note">Makes copying harder and easier to notice · Cannot guarantee copying is impossible</div>
           </div>
 
           <div class="hero-graphic">
-            <div class="diagram-head"><span>REQUEST PATH / CURRENT POLICY</span><span>FIG 01 <i>·</i> LIVE SYSTEM</span></div>
-            <svg class="system-diagram" viewBox="0 0 570 300" role="img" aria-label="Query traffic flows through bearer auth, rate limit, and schema validation to the active local model">
+            <div class="diagram-head"><span>HOW EVERY QUESTION TRAVELS</span><span>LIVE FLOW</span></div>
+            <svg class="system-diagram" viewBox="0 0 570 300" role="img" aria-label="Every user question passes through a safety checkpoint before reaching your private model">
               <defs>
                 <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#ffffff20"/></pattern>
                 <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8" fill="none" stroke="#9b9a8e" stroke-width="1.2"/></marker>
@@ -82,78 +91,78 @@
                 <rect x="20" y="105" width="78" height="92" rx="2"/>
                 <path d="M38 134h42M38 143h29M38 152h36"/>
                 <circle cx="39" cy="120" r="3"/>
-                <text x="59" y="222">API CLIENT</text>
-                <text x="59" y="239" class="diagram-sub">FEATURE VECTOR</text>
+                <text x="59" y="222">USER</text>
+                <text x="59" y="239" class="diagram-sub">ASKS A QUESTION</text>
               </g>
               <g class="diagram-node gateway">
                 <rect x="211" y="90" width="110" height="122" rx="2"/>
                 <path d="M234 119h64M234 131h64"/>
                 <path d="M266 141v28m-13-14h26"/>
                 <circle cx="266" cy="184" r="4"/>
-                <text x="266" y="236">POLICY GATE</text>
-                <text x="266" y="253" class="diagram-sub">AUTH / RATE / SCHEMA</text>
+                <text x="266" y="236">SAFETY CHECK</text>
+                <text x="266" y="253" class="diagram-sub">LOGIN · LIMITS · WATCH</text>
               </g>
               <g class="diagram-node model-node">
                 <circle cx="481" cy="151" r="42"/>
                 <circle cx="481" cy="151" r="26"/>
                 <path d="m470 151 8 8 15-18"/>
-                <text x="481" y="222">ACTIVE MODEL</text>
-                <text x="481" y="239" class="diagram-sub">JSON OR CPU ONNX</text>
+                <text x="481" y="222">YOUR MODEL</text>
+                <text x="481" y="239" class="diagram-sub">STAYS PRIVATE</text>
               </g>
               <circle class="packet packet-one" r="4" cx="114" cy="151"/>
               <circle class="packet packet-two" r="3" cx="114" cy="151"/>
               <circle class="packet packet-three" r="3" cx="114" cy="151"/>
-              <text x="114" y="83" class="flow-label">PREDICTION REQUEST →</text>
-              <text x="373" y="83" class="flow-label">← UNCHANGED OUTPUT</text>
+              <text x="120" y="83" class="flow-label">INPUT →</text>
+              <text x="380" y="83" class="flow-label">← CLEAR ANSWER</text>
               <path d="M266 80v-22h215v45" stroke="#d9ff55" stroke-width="1" fill="none" stroke-dasharray="3 4"/>
-              <text x="370" y="48" class="monitor-label">PASS-THROUGH + AUDIT</text>
+              <text x="370" y="48" class="monitor-label">SAVES NO RAW INPUTS</text>
             </svg>
-            <div class="diagram-foot"><span><i class="green-dot"></i> AUTH &amp; RATE LIMIT ENFORCED BEFORE INFERENCE</span><span>NO OUTPUT PERTURBATION</span></div>
+            <div class="diagram-foot"><span><i class="green-dot"></i> CHECKS HAPPEN BEFORE YOUR MODEL ANSWERS</span><span>ANY MODEL TYPE</span></div>
           </div>
         </section>
 
         <section class="model-deploy" id="model-management">
           <div class="deploy-heading">
             <div>
-              <div class="overline"><span class="eyebrow-index">MODEL INTAKE</span> SAFE MODEL HANDOFF / NO CODE EXECUTION</div>
-              <h2>Deploy a model</h2>
-              <p>Use a data-only <code>modelguard.linear.v1</code> JSON or a constrained ONNX model. Access controls apply at the API boundary; optional probability quantization is available for classification outputs.</p>
+              <div class="overline"><span class="eyebrow-index">02</span> CONNECT ANY MODEL</div>
+              <h2>Add your model</h2>
+              <p>Upload any supported model file to wrap it in the same safety checkpoint. You can also try our built-in text and example models without uploading anything.</p>
             </div>
-            <div class="deploy-lock">◈ <span>OWNER-CONTROLLED<br>OUTPUT POLICY</span></div>
+            <div class="deploy-lock">◈ <span>SAFE &amp;<br>PRIVATE</span></div>
           </div>
 
           <div class="deploy-grid">
             <div class="upload-pane">
-              <div class="upload-label">01 / DEPLOY AN OWNED MODEL</div>
+              <div class="upload-label">STEP 1 · CHOOSE A MODEL FILE</div>
               <label class="drop-zone" for="model-file" tabindex="0" id="drop-zone-label">
                 <span class="upload-symbol" aria-hidden="true">↑</span>
-                <b>Choose a model JSON or .onnx file</b>
-                <small id="upload-limits-hint">linear.v1 / onnx.v1 / .onnx · validated locally</small>
-                <span class="choose-file">BROWSE MODEL FILE</span>
+                <b>Drop or pick your model file</b>
+                <small id="upload-limits-hint">Safe JSON or .onnx files only</small>
+                <span class="choose-file">BROWSE FILE</span>
               </label>
               <input id="model-file" type="file" accept=".json,.onnx,application/json,application/octet-stream" hidden>
 
               <div id="onnx-meta-fields" class="onnx-meta-fields" hidden>
-                <div class="onnx-meta-head">ONNX MODEL METADATA (USED FOR RAW .ONNX UPLOADS)</div>
+                <div class="onnx-meta-head">OPTIONAL MODEL DETAILS</div>
                 <div class="onnx-meta-grid">
                   <label class="meta-field">
                     <span>MODEL NAME</span>
-                    <input id="onnx-name" type="text" maxlength="120" placeholder="e.g. Local RandomForest ONNX">
+                    <input id="onnx-name" type="text" maxlength="120" placeholder="e.g. My Classifier">
                   </label>
                   <label class="meta-field">
-                    <span>TASK</span>
+                    <span>TYPE</span>
                     <select id="onnx-task">
-                      <option value="regression">regression</option>
-                      <option value="binary_classification">binary_classification</option>
-                      <option value="multiclass_classification">multiclass_classification</option>
+                      <option value="regression">Number prediction</option>
+                      <option value="binary_classification">Yes / No choice</option>
+                      <option value="multiclass_classification">Multiple categories</option>
                     </select>
                   </label>
                   <label class="meta-field meta-wide">
-                    <span>FEATURE NAMES (COMMA-SEPARATED, OPTIONAL — AUTO-DETECTED COUNT IF BLANK)</span>
-                    <input id="onnx-features" type="text" placeholder="open_price, high_price, low_price, volume_millions">
+                    <span>INPUT NAMES (COMMA-SEPARATED, OPTIONAL)</span>
+                    <input id="onnx-features" type="text" placeholder="input_1, input_2, input_3">
                   </label>
                   <label class="meta-field meta-wide">
-                    <span>OUTPUT NAME (OPTIONAL)</span>
+                    <span>ANSWER NAME (OPTIONAL)</span>
                     <input id="onnx-output" type="text" maxlength="64" placeholder="prediction">
                   </label>
                 </div>
@@ -161,100 +170,100 @@
 
               <div class="upload-actions">
                 <button class="button-primary" id="upload-model" type="button" disabled>PROTECT THIS MODEL →</button>
-                <a href="examples/stock_price_linear.json" download>Download stock regressor JSON ↗</a>
+                <a href="examples/stock_price_linear.json" download>Download a sample file ↗</a>
               </div>
-              <div class="model-status" id="model-status" role="status" aria-live="polite">The local demo teacher is active. Uploading replaces the deployed inference model.</div>
-              <div class="format-note">
-                <strong>SUPPORTED:</strong> <code>modelguard.linear.v1</code> JSON (linear &amp; binary logistic), <code>modelguard.onnx.v1</code> JSON, and constrained <code>.onnx</code> graphs (CPUExecutionProvider, standard ONNX/ML ops, no external tensor data).<br>
-                <strong>REJECTED:</strong> <code>.pkl</code>, <code>.pickle</code>, <code>.joblib</code>, <code>.cloudpickle</code>, <code>.pt</code>, <code>.pth</code>, and <code>.skops</code> files (arbitrary code execution or Python-object deserialization risk).
-              </div>
+              <div class="model-status" id="model-status" role="status" aria-live="polite">A built-in example model is active. Uploading a file will replace it with your own model.</div>
+
               <details class="export-guide">
-                <summary>How to export any scikit-learn or PyTorch model safely</summary>
-                <p>Export from your trusted Python training script with <code>export_model.py</code>—it generates the safe <code>.onnx</code> / JSON artifact plus a matching <code>_parity.json</code> file from your original model:</p>
-                <pre><code>from export_model import export_sklearn_linear, export_pytorch_onnx, export_sklearn_onnx
-# scikit-learn Linear/Logistic/Pipeline:
-export_sklearn_linear(pipe, ["open", "high", "low", "volume"], X_test, "my_stock_model")
-# PyTorch nn.Module (MLP/Regressor/Classifier):
-export_pytorch_onnx(net, ["open", "high", "low", "volume"], X_test, "my_stock_net", task="regression")
-# scikit-learn RandomForest/GBM/MLP (requires skl2onnx):
-export_sklearn_onnx(rf, ["open", "high", "low", "volume"], X_test, "my_stock_rf", task="regression")</code></pre>
+                <summary>For developers: supported formats &amp; how to export</summary>
+                <p>Supports <code>modelguard.linear.v1</code> JSON and constrained <code>.onnx</code> models (rejects unsafe Python pickle/joblib/pt files). Use <code>export_model.py</code> to convert your own scikit-learn or PyTorch model safely:</p>
+                <pre><code>from export_model import export_sklearn_linear, export_pytorch_onnx
+export_sklearn_linear(pipe, ["f1", "f2"], X_test, "my_model")
+export_pytorch_onnx(net, ["f1", "f2"], X_test, "my_net", task="regression")</code></pre>
               </details>
             </div>
 
             <div class="active-model-pane">
-              <div class="upload-label">02 / PROTECTED MODEL INSTANCE</div>
+              <div class="upload-label">STEP 2 · CURRENTLY ACTIVE MODEL</div>
               <div class="active-model-header">
-                <span class="active-model-glyph" aria-hidden="true">∑</span>
+                <span class="active-model-glyph" aria-hidden="true">◈</span>
                 <div>
                   <small>ACTIVE MODEL</small>
                   <b id="deployed-model-name">Loading…</b>
                 </div>
                 <span class="instance-state" id="instance-state"><i></i> CONNECTING</span>
               </div>
-              <button id="restore-model" class="restore-model" type="button" hidden>RESTORE DEMO TEACHER</button>
+              <button id="restore-model" class="restore-model" type="button" hidden>SWITCH BACK TO DEFAULT EXAMPLE</button>
 
               <div class="model-facts">
-                <div><small>FORMAT / RUNTIME</small><b id="deployed-model-format">—</b></div>
-                <div><small>INFERENCE TASK</small><b id="deployed-model-task">—</b></div>
-                <div><small>MODEL FINGERPRINT</small><b class="mono" id="deployed-model-id">—</b></div>
-                <div><small>OUTPUT SCHEMA</small><b id="deployed-output-schema">—</b></div>
-                <div><small>PROTECTIVE GATE</small><b id="deployed-policy">Pass-through · rate limit</b></div>
-                <div><small>PERSISTENCE</small><b id="deployed-persistence">—</b></div>
+                <div><small>FORMAT</small><b id="deployed-model-format">—</b></div>
+                <div><small>TYPE</small><b id="deployed-model-task">—</b></div>
+                <div><small>ID</small><b class="mono" id="deployed-model-id">—</b></div>
+                <div><small>ANSWER</small><b id="deployed-output-schema">—</b></div>
+                <div><small>SAFETY LAYER</small><b id="deployed-policy">Limits &amp; checks on</b></div>
+                <div><small>STORAGE</small><b id="deployed-persistence">—</b></div>
               </div>
 
               <div class="feature-order-bar">
-                <small>REQUIRED FEATURE ORDER</small>
+                <small>INPUTS NEEDED (IN ORDER)</small>
                 <div id="deployed-feature-order" class="feature-chips">—</div>
               </div>
 
               <div class="model-usage">
-                <div class="usage-head"><span>03 / USE THIS MODEL NOW</span><span>EXACT FEATURE ORDER → ORIGINAL PREDICTION</span></div>
+                <div class="usage-head"><span>STEP 3 · TRY IT NOW</span><span>DIRECT CHECK</span></div>
                 <div id="prediction-fields" class="prediction-fields"></div>
-                <button id="predict-model" class="button-secondary predict-button" type="button">RUN PROTECTED PREDICTION ↗</button>
-                <pre class="inference-output" id="inference-result" aria-live="polite">Prediction output appears here. Configured classification defenses may quantize the probability vector.</pre>
+                <button id="predict-model" class="button-secondary predict-button" type="button">GET ANSWER ↗</button>
+                <pre class="inference-output" id="inference-result" aria-live="polite">Your answer will appear here.</pre>
               </div>
 
-              <div class="api-call">
-                <span>LOCAL API EXAMPLE</span>
-                <code id="api-example-cmd">curl -X POST /gateway/predict -H "Content-Type: application/json" -d '{"features":[...]}'</code>
-              </div>
-              <pre class="python-snippet" id="api-python-cmd">import os, requests
+              <details class="dev-drawer">
+                <summary>For developers: API example &amp; access key</summary>
+                <div class="api-call">
+                  <span>API CALL</span>
+                  <code id="api-example-cmd">curl -X POST /gateway/predict -H "Content-Type: application/json" -d '{"features":[...]}'</code>
+                </div>
+                <pre class="python-snippet" id="api-python-cmd">import requests
 r = requests.post("http://127.0.0.1:8000/gateway/predict", json={"features": [...]})</pre>
-
-              <div class="api-auth">
-                <div>
-                  <b>OPTIONAL API ACCESS KEY</b>
-                  <small id="auth-status-hint">Start server with <code>MODELGUARD_API_KEY</code> to require bearer auth. Stored in this tab only.</small>
+                <div class="api-auth">
+                  <div>
+                    <b>OPTIONAL ACCESS KEY</b>
+                    <small id="auth-status-hint">Set <code>MODELGUARD_API_KEY</code> on the server to lock direct API calls.</small>
+                  </div>
+                  <div class="key-entry">
+                    <label class="sr-only" for="api-access-key">Access key</label>
+                    <input id="api-access-key" type="password" autocomplete="off" placeholder="Paste key">
+                    <button id="save-api-key" type="button">USE</button>
+                  </div>
                 </div>
-                <div class="key-entry">
-                  <label class="sr-only" for="api-access-key">ModelGuard API access key</label>
-                  <input id="api-access-key" type="password" autocomplete="off" placeholder="Paste configured key">
-                  <button id="save-api-key" type="button">USE IN THIS TAB</button>
-                </div>
-              </div>
+              </details>
             </div>
           </div>
 
           <div class="parity-section" id="parity-section">
             <div class="parity-head">
               <div>
-                <div class="upload-label">04 / ORIGINAL VS PROTECTED PARITY CHECK</div>
-                <p class="parity-desc">Compare outputs from your original training environment against <code>POST /api/predict</code> on representative test rows.</p>
+                <div class="upload-label">CHECK THAT ANSWERS STILL MATCH</div>
+                <p class="parity-desc">Upload a small file of expected answers to verify your protected model gives the same results as your original model.</p>
               </div>
               <div class="parity-actions">
-                <label class="button-quiet parity-file-label" for="parity-file" tabindex="0">LOAD PARITY JSON</label>
+                <label class="button-quiet parity-file-label" for="parity-file" tabindex="0">LOAD TEST FILE</label>
                 <input id="parity-file" type="file" accept="application/json,.json" hidden>
-                <button class="button-quiet" id="load-stock-parity" type="button">LOAD STOCK FIXTURE</button>
-                <label class="tol-input"><span>rtol</span><input id="parity-rtol" type="number" step="any" min="0" value="0.00001"></label>
-                <label class="tol-input"><span>atol</span><input id="parity-atol" type="number" step="any" min="0" value="0.00001"></label>
-                <button class="button-primary parity-run-btn" id="run-parity" type="button" disabled>RUN PARITY CHECK →</button>
+                <button class="button-quiet" id="load-stock-parity" type="button">USE SAMPLE</button>
+                <details class="tol-drawer">
+                  <summary>Advanced</summary>
+                  <div class="tol-fields">
+                    <label class="tol-input"><span>rtol</span><input id="parity-rtol" type="number" step="any" min="0" value="0.00001"></label>
+                    <label class="tol-input"><span>atol</span><input id="parity-atol" type="number" step="any" min="0" value="0.00001"></label>
+                  </div>
+                </details>
+                <button class="button-primary parity-run-btn" id="run-parity" type="button" disabled>CHECK ANSWERS →</button>
               </div>
             </div>
-            <div class="model-status" id="parity-status" role="status" aria-live="polite">Load a parity JSON (<code>{"rows":[{"features":[...],"expected_prediction":...}]}</code>) or click Load Stock Fixture after deploying the stock regressor.</div>
+            <div class="model-status" id="parity-status" role="status" aria-live="polite">Load a test file of sample inputs and expected answers to compare before and after protection.</div>
             <div class="parity-summary" id="parity-summary" hidden></div>
             <div class="table-scroll parity-table-wrap" id="parity-table-wrap" hidden>
               <table>
-                <thead><tr><th>ROW</th><th>EXPECTED (ORIGINAL)</th><th>ACTUAL (PROTECTED)</th><th>ABS DIFF</th><th>STATUS</th></tr></thead>
+                <thead><tr><th>ROW</th><th>EXPECTED</th><th>ACTUAL</th><th>DIFFERENCE</th><th>MATCH?</th></tr></thead>
                 <tbody id="parity-rows"></tbody>
               </table>
             </div>
@@ -263,49 +272,49 @@ r = requests.post("http://127.0.0.1:8000/gateway/predict", json={"features": [..
           <div class="audit-section">
             <div class="audit-head">
               <div>
-                <div class="upload-label">05 / SANITIZED API AUDIT TELEMETRY</div>
-                <small>Recent protected endpoint actions (raw feature vectors are omitted by default).</small>
+                <div class="upload-label">RECENT REQUEST LOG</div>
+                <small>Shows timing and safety actions only — raw user inputs are never saved here.</small>
               </div>
-              <button class="button-quiet" id="refresh-audit" type="button">REFRESH AUDIT</button>
+              <button class="button-quiet" id="refresh-audit" type="button">REFRESH</button>
             </div>
             <div class="table-scroll">
               <table>
-                <thead><tr><th>TIME (UTC)</th><th>REQUEST ID</th><th>MODEL ID</th><th>POLICY ACTION</th><th>HTTP</th><th>LATENCY</th></tr></thead>
-                <tbody id="audit-rows"><tr class="empty-row"><td colspan="6">Loading audit events…</td></tr></tbody>
+                <thead><tr><th>TIME</th><th>REQUEST</th><th>MODEL</th><th>ACTION</th><th>STATUS</th><th>SPEED</th></tr></thead>
+                <tbody id="audit-rows"><tr class="empty-row"><td colspan="6">No requests yet in this session.</td></tr></tbody>
               </table>
             </div>
           </div>
         </section>
 
-        <div class="section-marker"><span>02</span><b>ISOLATED EXTRACTION STUDY — SYNTHETIC RESEARCH BASELINE</b><i></i><small>SEPARATE FROM YOUR UPLOADED MODEL</small></div>
+        <div class="section-marker"><span>03</span><b>PRACTICE COPY TEST — BUILT-IN EXAMPLE</b><i></i><small>SAFE SANDBOX · DOES NOT TOUCH YOUR MODEL</small></div>
         <section class="metric-row">
           <article class="metric-card">
-            <div class="metric-label">STUDY TEACHER <span>BASELINE / 01</span></div>
-            <div class="metric-main" id="model-name">Loading model…</div>
-            <div class="metric-bottom"><span id="train-count">Training synthetic data</span><span class="tiny-badge badge-green"><i></i> ISOLATED</span></div>
+            <div class="metric-label">PRACTICE MODEL</div>
+            <div class="metric-main" id="model-name">Loading…</div>
+            <div class="metric-bottom"><span id="train-count">Built-in practice data</span><span class="tiny-badge badge-green"><i></i> SAFE</span></div>
           </article>
           <article class="metric-card">
-            <div class="metric-label">HELD-OUT ACCURACY <span>BASELINE / 02</span></div>
+            <div class="metric-label">ORIGINAL ACCURACY</div>
             <div class="metric-number" id="teacher-accuracy">—<small>%</small></div>
-            <div class="metric-bottom"><span>500-row held-out synthetic set</span><span class="tiny-badge badge-neutral">Teacher model</span></div>
+            <div class="metric-bottom"><span>On test examples</span><span class="tiny-badge badge-neutral">Original</span></div>
           </article>
           <article class="metric-card">
-            <div class="metric-label">CALIBRATED BENIGN FPR <span>MONITOR / 03</span></div>
+            <div class="metric-label">FALSE ALARMS</div>
             <div class="metric-number" id="benign-fpr">—<small>%</small></div>
-            <div class="metric-bottom"><span id="calibration-info">Held-out benign sessions</span><span class="tiny-badge badge-neutral">Validation split</span></div>
+            <div class="metric-bottom"><span id="calibration-info">Normal users flagged by mistake</span><span class="tiny-badge badge-neutral">Normal use</span></div>
           </article>
           <article class="metric-card">
-            <div class="metric-label">SUBSTITUTE AGREEMENT <span>LEAKAGE / 04</span></div>
+            <div class="metric-label">COPY SIMILARITY</div>
             <div class="metric-number" id="fidelity">—<small>%</small></div>
-            <div class="metric-bottom"><span>On held-out examples</span><span class="tiny-badge badge-neutral" id="fidelity-run">No run yet</span></div>
+            <div class="metric-bottom"><span>How close the copy got</span><span class="tiny-badge badge-neutral" id="fidelity-run">Not run yet</span></div>
           </article>
         </section>
 
         <div class="section-title">
           <div>
-            <div class="overline"><span class="eyebrow-index">03</span> EXTRACTION RESEARCH BENCH</div>
-            <h2>Measure the leak.<br><em>Calibrate on benign traffic.</em></h2>
-            <p>Each run queries only the isolated synthetic teacher and fits a separate substitute from returned API labels.</p>
+            <div class="overline"><span class="eyebrow-index">04</span> HOW COPYING WORKS</div>
+            <h2>See the risk.<br><em>Test the safeguards.</em></h2>
+            <p>Anyone who can ask a model hundreds of questions can try to train a copycat using its answers. Use the toggles below to see how limits and monitoring help.</p>
           </div>
           <a href="protection.html" class="inline-link">OPEN 3D WALKTHROUGH <span>↗</span></a>
         </div>
@@ -313,94 +322,94 @@ r = requests.post("http://127.0.0.1:8000/gateway/predict", json={"features": [..
         <section class="overview-grid">
           <article class="card pipeline-card">
             <div class="card-head">
-              <div><div class="card-eyebrow">THREAT MODEL / BLACK BOX</div><h3>What the querier can observe</h3></div>
-              <span class="scope-pill"><i></i> ISOLATED SYNTHETIC STUDY</span>
+              <div><div class="card-eyebrow">SIMPLE PICTURE</div><h3>How someone tries to copy a model</h3></div>
+              <span class="scope-pill"><i></i> PRACTICE ONLY</span>
             </div>
             <div class="pipeline">
-              <div class="pipe-step"><div class="pipe-icon teacher">◈</div><b>Teacher</b><small>Private weights</small></div>
-              <div class="pipe-arrow"><span>query</span><i></i></div>
-              <div class="pipe-step"><div class="pipe-icon api">⌁</div><b>Prediction API</b><small>Label returned</small></div>
-              <div class="pipe-arrow"><span>pairs</span><i></i></div>
-              <div class="pipe-step"><div class="pipe-icon sub">◎</div><b>Substitute</b><small>Fit on responses</small></div>
+              <div class="pipe-step"><div class="pipe-icon teacher">◈</div><b>Original</b><small>Kept private</small></div>
+              <div class="pipe-arrow"><span>questions</span><i></i></div>
+              <div class="pipe-step"><div class="pipe-icon api">⌁</div><b>Safety layer</b><small>Checks &amp; limits</small></div>
+              <div class="pipe-arrow"><span>answers</span><i></i></div>
+              <div class="pipe-step"><div class="pipe-icon sub">◎</div><b>Copycat</b><small>Learns from answers</small></div>
             </div>
-            <div class="info-strip"><span>!</span> Agreement is behavioural imitation—not proof of identical parameters. A monitor alert is a risk signal, not proof of malicious intent.</div>
+            <div class="info-strip"><span>!</span> An alert is only a warning sign, never proof someone is cheating. Real users can sometimes trigger alerts by mistake.</div>
           </article>
 
           <article class="card defense-card">
             <div class="card-head">
-              <div><div class="card-eyebrow">LIVE POLICY / API RESPONSE</div><h3>Protection controls</h3></div>
+              <div><div class="card-eyebrow">TURN ON OR OFF</div><h3>Safety switches</h3></div>
               <a href="protection.html" class="mini-link">VIEW IN 3D ↗</a>
             </div>
             <div class="defense-row">
               <span class="def-icon">01</span>
-              <div><b>Per-client &amp; session rate cap</b><small>Enforces RPM on protected API and budget cap in study</small></div>
+              <div><b>Limit how fast people can ask</b><small>Stops rapid bursts of questions</small></div>
               <label class="toggle"><input type="checkbox" id="rate-limit" checked aria-label="Toggle rate limit"><span></span></label>
             </div>
             <div class="defense-row">
               <span class="def-icon">02</span>
-              <div><b>Live query-pattern monitor</b><small>Flags repetitive or tightly clustered probing on /api/predict &amp; study loop</small></div>
+              <div><b>Watch for copying patterns</b><small>Notices repeated or unusual question bursts</small></div>
               <label class="toggle"><input type="checkbox" id="pattern-detect" checked aria-label="Toggle pattern monitor"><span></span></label>
             </div>
             <div class="defense-row">
               <span class="def-icon">03</span>
-              <div><b>Auto-throttle flagged probes</b><small>Return HTTP 429 when live monitor flags probing (off = log alert only)</small></div>
-              <label class="toggle"><input type="checkbox" id="block-flagged" aria-label="Auto-throttle flagged probes"><span></span></label>
+              <div><b>Pause suspicious requests</b><small>Temporarily slows flagged traffic instead of only logging</small></div>
+              <label class="toggle"><input type="checkbox" id="block-flagged" aria-label="Pause suspicious requests"><span></span></label>
             </div>
             <div class="defense-row">
               <span class="def-icon">04</span>
-              <div><b>Hide demo teacher confidence</b><small>Returns labels only for synthetic study teacher</small></div>
-              <label class="toggle"><input type="checkbox" id="confidence" checked aria-label="Hide demo teacher confidence scores"><span></span></label>
+              <div><b>Hide extra confidence numbers</b><small>Gives only the simple answer in the practice test</small></div>
+              <label class="toggle"><input type="checkbox" id="confidence" checked aria-label="Hide confidence numbers"><span></span></label>
             </div>
-            <div class="policy-foot"><span><i></i> POLICY ATTACHED TO LOCAL API</span><span id="risk-state">NO ALERTS</span></div>
+            <div class="policy-foot"><span><i></i> SAFETY SWITCHES ACTIVE</span><span id="risk-state">NO ALERTS</span></div>
           </article>
         </section>
 
         <section class="card experiment-card" id="experiments">
           <div class="experiment-head">
             <div>
-              <div class="card-eyebrow">RUN / 01 — ISOLATED SYNTHETIC TEACHER QUERY LOOP</div>
-              <h3>Start an extraction experiment</h3>
-              <p>Choose a query strategy including low-rate natural-like probing to observe monitor limits and detection delay.</p>
+              <div class="card-eyebrow">TRY IT YOURSELF</div>
+              <h3>Run a practice copy test</h3>
+              <p>Pick a questioning style and how many questions to send to the built-in practice model.</p>
             </div>
-            <span class="run-id" id="latest-run">NO RUN ID</span>
+            <span class="run-id" id="latest-run">READY</span>
           </div>
           <div class="experiment-controls">
             <div class="form-control">
-              <label for="strategy">QUERY STRATEGY</label>
+              <label for="strategy">QUESTIONING STYLE</label>
               <select id="strategy">
-                <option value="random">Random feature-space queries</option>
-                <option value="adaptive">Adaptive uncertainty sampling</option>
-                <option value="natural">Natural-like feature sampling</option>
-                <option value="low_rate">Low-rate natural probing (evasion test)</option>
+                <option value="random">Random questions</option>
+                <option value="adaptive">Smart guessing near tricky cases</option>
+                <option value="natural">Normal everyday questions</option>
+                <option value="low_rate">Slow, sneaky normal questions</option>
               </select>
             </div>
             <div class="form-control budget-control">
-              <label for="budget">QUERY BUDGET <b id="budget-value">500</b></label>
+              <label for="budget">NUMBER OF QUESTIONS <b id="budget-value">500</b></label>
               <input type="range" id="budget" min="100" max="2000" step="100" value="500">
-              <div class="range-hints"><span>100</span><span>2,000 queries</span></div>
+              <div class="range-hints"><span>100</span><span>2,000 questions</span></div>
             </div>
-            <button class="button-primary run-button" id="run" type="button"><span>↗</span> RUN AGAINST STUDY TEACHER</button>
+            <button class="button-primary run-button" id="run" type="button"><span>↗</span> RUN PRACTICE TEST</button>
           </div>
-          <div class="experiment-result" id="sim-result" aria-live="polite"><span class="result-mark">→</span><span>Ready. Executed runs record teacher accuracy, substitute accuracy, teacher agreement, detection delay, and latency under a unique Run ID.</span></div>
+          <div class="experiment-result" id="sim-result" aria-live="polite"><span class="result-mark">→</span><span>Ready. Click <b>Run practice test</b> to see how close a copycat gets and whether the safety layer spots it.</span></div>
         </section>
 
         <section class="card activity-card">
           <div class="activity-head">
-            <div><div class="card-eyebrow">SESSION LOG / TRACEABLE RESULTS</div><h3>Recent experiments (<span id="query-count">0</span> queries · <span id="session-state">Awaiting run</span>)</h3></div>
-            <button class="button-quiet" id="reset" type="button">CLEAR SESSION</button>
+            <div><div class="card-eyebrow">TEST HISTORY</div><h3>Recent tests (<span id="query-count">0</span> questions · <span id="session-state">Ready</span>)</h3></div>
+            <button class="button-quiet" id="reset" type="button">CLEAR</button>
           </div>
           <div class="table-scroll">
             <table>
-              <thead><tr><th>RUN / STRATEGY</th><th>QUERIES</th><th>TEACHER AGREEMENT</th><th>SUB ACCURACY</th><th>MONITOR</th><th>POLICY ACTION</th></tr></thead>
-              <tbody id="activity"><tr class="empty-row"><td colspan="6">No local experiment records. Run a query strategy to populate this trace.</td></tr></tbody>
+              <thead><tr><th>TEST STYLE</th><th>QUESTIONS</th><th>COPY SIMILARITY</th><th>COPY ACCURACY</th><th>ALERT</th><th>RESULT</th></tr></thead>
+              <tbody id="activity"><tr class="empty-row"><td colspan="6">No tests run yet. Click "Run practice test" above to see results here.</td></tr></tbody>
             </table>
           </div>
-          <div class="table-foot">IN-MEMORY SESSION TRACE <span>·</span> Restarting the local server clears experiment history; uploaded models persist in ignored <code>instance/</code>.</div>
+          <div class="table-foot">Practice test history clears when the server restarts.</div>
         </section>
 
         <footer>
-          <span>MODELGUARD / RESEARCH PROTOTYPE / 2026</span>
-          <span>Authorized local models only. Development server is not production-hardened and does not guarantee extraction prevention.</span>
+          <span>MODELGUARD · 2026</span>
+          <span>Makes model copying harder and easier to notice — cannot guarantee copying is impossible.</span>
         </footer>
       </div>
     </main>

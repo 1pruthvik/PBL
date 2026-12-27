@@ -1,4 +1,5 @@
-"""Validated CPU-only text-to-ONNX serving adapter for DistilBERT sentiment classification.
+"""Validated CPU-only text-to-ONNX serving adapter for single-label (softmax)
+and multi-label (independent sigmoid) text classification models.
 
 This adapter is intentionally separate from modelguard_models.py, which only accepts
 tabular 2D numeric [batch, N] ONNX tensors. Weights live outside the repository under
@@ -6,13 +7,13 @@ MODELGUARD_MODEL_STORE (never in Git, SQLite, or the public web root).
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import threading
 from pathlib import Path
 from typing import Any
 
+from modelguard_model_registry import MODEL_REGISTRY, ModelSpec, sha256_file, verify_pinned_onnx_hash
 from modelguard_output_defense import OrderedProbabilityQuantizer
 
 try:
@@ -42,16 +43,16 @@ def _softmax(logits: list[float]) -> list[float]:
     return [v / total for v in exps]
 
 
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def _sigmoid(logits: list[float]) -> list[float]:
+    out: list[float] = []
+    for v in logits:
+        clamped = max(-50.0, min(50.0, float(v)))
+        out.append(1.0 / (1.0 + math.exp(-clamped)))
+    return out
 
 
 class TextOnnxClassifierAdapter:
-    """Thread-safe CPU ONNX adapter for tokenized binary/multiclass text classification."""
+    """Thread-safe CPU ONNX adapter supporting softmax (single-label) and sigmoid (multi-label)."""
 
     def __init__(
         self,
@@ -60,14 +61,28 @@ class TextOnnxClassifierAdapter:
         model_id: str = "distilbert-sst2-sentiment",
         repo_id: str = DEFAULT_REPO_ID,
         revision: str = DEFAULT_REVISION,
+        post_processing: str = "softmax",
+        onnx_relpath: str = "onnx/model.onnx",
+        config_relpath: str = "onnx/config.json",
+        tokenizer_relpath: str = "onnx/tokenizer.json",
+        expected_onnx_sha256: str = "",
+        multilabel_threshold: float = 0.50,
         max_chars: int = 1000,
         max_tokens: int = 128,
         verify_checksum: bool = True,
     ) -> None:
+        if post_processing not in ("softmax", "sigmoid"):
+            raise ValueError("post_processing must be 'softmax' or 'sigmoid'.")
         self.model_dir = Path(model_dir)
         self.model_id = model_id
         self.repo_id = repo_id
         self.revision = revision
+        self.post_processing = post_processing
+        self.onnx_relpath = onnx_relpath
+        self.config_relpath = config_relpath
+        self.tokenizer_relpath = tokenizer_relpath
+        self.expected_onnx_sha256 = expected_onnx_sha256
+        self.multilabel_threshold = float(multilabel_threshold)
         self.max_chars = max(16, int(max_chars))
         self.max_tokens = max(8, int(max_tokens))
         self.verify_checksum = verify_checksum
@@ -81,18 +96,35 @@ class TextOnnxClassifierAdapter:
         self._loaded_revision: str | None = None
         self._model_bytes: int | None = None
 
+    @classmethod
+    def from_spec(cls, model_store: str | Path, spec: ModelSpec) -> "TextOnnxClassifierAdapter":
+        return cls(
+            Path(model_store) / spec.subdir,
+            model_id=spec.model_id,
+            repo_id=spec.repo_id,
+            revision=spec.revision,
+            post_processing=spec.post_processing,
+            onnx_relpath=spec.onnx_relpath,
+            config_relpath=spec.config_relpath,
+            tokenizer_relpath=spec.tokenizer_relpath,
+            expected_onnx_sha256=spec.expected_onnx_sha256,
+            multilabel_threshold=spec.default_threshold if spec.default_threshold is not None else 0.50,
+            max_chars=spec.max_chars,
+            max_tokens=spec.max_tokens,
+        )
+
     @property
     def is_available(self) -> bool:
         if not TEXT_ONNX_AVAILABLE:
             return False
-        onnx_dir = self.model_dir / "onnx"
-        return (onnx_dir / "model.onnx").is_file() and (onnx_dir / "tokenizer.json").is_file()
+        return (self.model_dir / self.onnx_relpath).is_file() and (self.model_dir / self.tokenizer_relpath).is_file()
 
     def status(self) -> dict[str, Any]:
         return {
             "model_id": self.model_id,
             "repo_id": self.repo_id,
             "revision": self._loaded_revision or self.revision,
+            "post_processing": self.post_processing,
             "available": self.is_available,
             "loaded": self._session is not None,
             "model_bytes": self._model_bytes,
@@ -108,32 +140,41 @@ class TextOnnxClassifierAdapter:
             if not TEXT_ONNX_AVAILABLE:
                 self._load_error = "onnxruntime, numpy, or tokenizers package is not installed."
                 raise RuntimeError(self._load_error)
-            onnx_dir = self.model_dir / "onnx"
-            model_path = onnx_dir / "model.onnx"
-            tok_path = onnx_dir / "tokenizer.json"
-            cfg_path = onnx_dir / "config.json"
+            model_path = self.model_dir / self.onnx_relpath
+            tok_path = self.model_dir / self.tokenizer_relpath
+            cfg_path = self.model_dir / self.config_relpath
             manifest_path = self.model_dir / "MODELGUARD_MANIFEST.json"
 
             if not model_path.is_file() or not tok_path.is_file():
                 self._load_error = "Required ONNX model or tokenizer files were not found in MODELGUARD_MODEL_STORE."
                 raise FileNotFoundError(self._load_error)
 
-            if self.verify_checksum and manifest_path.is_file():
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                self._loaded_revision = manifest.get("revision")
-                expected_rev = self.revision
-                if expected_rev and self._loaded_revision and self._loaded_revision != expected_rev:
-                    self._load_error = f"Model revision mismatch (expected {expected_rev}, found {self._loaded_revision})."
-                    raise ValueError(self._load_error)
-                for rel, meta in manifest.get("files", {}).items():
-                    target = self.model_dir / rel
-                    if not target.is_file():
-                        self._load_error = f"Missing manifest file: {rel}"
-                        raise FileNotFoundError(self._load_error)
-                    expected_sha = meta.get("sha256")
-                    if expected_sha and _sha256_file(target) != expected_sha:
-                        self._load_error = f"SHA-256 verification failed for {rel}"
+            if self.verify_checksum:
+                spec = MODEL_REGISTRY.get(self.model_id)
+                if spec is not None:
+                    verify_pinned_onnx_hash(model_path, spec)
+                elif self.expected_onnx_sha256:
+                    actual = sha256_file(model_path).lower()
+                    exp = self.expected_onnx_sha256.strip().lower()
+                    if (len(exp) == 64 and actual != exp) or (len(exp) < 64 and not actual.startswith(exp)):
+                        self._load_error = f"SHA-256 verification failed for {self.onnx_relpath}"
                         raise ValueError(self._load_error)
+
+                if manifest_path.is_file():
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    self._loaded_revision = manifest.get("revision")
+                    if self.revision and self._loaded_revision and self._loaded_revision != self.revision:
+                        self._load_error = f"Model revision mismatch (expected {self.revision}, found {self._loaded_revision})."
+                        raise ValueError(self._load_error)
+                    for rel, meta in manifest.get("files", {}).items():
+                        target = self.model_dir / rel
+                        if not target.is_file():
+                            self._load_error = f"Missing manifest file: {rel}"
+                            raise FileNotFoundError(self._load_error)
+                        expected_sha = meta.get("sha256")
+                        if expected_sha and sha256_file(target) != expected_sha:
+                            self._load_error = f"SHA-256 verification failed for {rel}"
+                            raise ValueError(self._load_error)
 
             if cfg_path.is_file():
                 cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -162,6 +203,7 @@ class TextOnnxClassifierAdapter:
         text: object,
         *,
         quantizer: OrderedProbabilityQuantizer | None = None,
+        threshold: float | None = None,
     ) -> dict[str, Any]:
         if not isinstance(text, str):
             raise ValueError("text must be a non-empty string.")
@@ -172,6 +214,9 @@ class TextOnnxClassifierAdapter:
             raise ValueError("text must not be empty.")
         if len(cleaned) > self.max_chars:
             raise ValueError(f"text exceeds the {self.max_chars}-character limit.")
+
+        if self.post_processing == "sigmoid" and quantizer is not None:
+            raise ValueError("OrderedProbabilityQuantizer applies only to single-label simplex probability vectors, not multi-label sigmoid outputs.")
 
         if self._session is None:
             self.load()
@@ -190,7 +235,34 @@ class TextOnnxClassifierAdapter:
         if len(logits_arr) < 2 or any(not math.isfinite(float(v)) for v in logits_arr):
             raise ValueError("Model returned invalid logits.")
 
-        probs = _softmax([float(v) for v in logits_arr])
+        float_logits = [float(v) for v in logits_arr]
+
+        if self.post_processing == "sigmoid":
+            eff_threshold = self.multilabel_threshold if threshold is None else float(threshold)
+            if not (0.0 < eff_threshold < 1.0):
+                raise ValueError("threshold must be strictly between 0 and 1.")
+            scores = _sigmoid(float_logits)
+            label_pairs = [
+                (self._id2label.get(i, str(i)), round(float(scores[i]), 6))
+                for i in range(len(scores))
+            ]
+            label_pairs.sort(key=lambda item: item[1], reverse=True)
+            active = [{"label": lbl, "score": sc} for lbl, sc in label_pairs if sc >= eff_threshold]
+            top_scores = [{"label": lbl, "score": sc} for lbl, sc in label_pairs[:5]]
+            return {
+                "post_processing": "sigmoid",
+                "threshold": eff_threshold,
+                "active_labels": active,
+                "top_scores": top_scores,
+                "label_scores": {lbl: sc for lbl, sc in label_pairs},
+                "model_id": self.model_id,
+                "revision": self._loaded_revision or self.revision,
+                "tokens_processed": len(encoded.ids),
+                "output_defense_status": "not_applicable_multilabel",
+                "disclaimer": "Scores reflect surface text patterns only; they are not facts about a person's internal feelings, identity, or mental health.",
+            }
+
+        probs = _softmax(float_logits)
         defense_status = "disabled"
         if quantizer is not None:
             probs, defense_status = quantizer.apply(probs)
@@ -203,6 +275,7 @@ class TextOnnxClassifierAdapter:
             "score": round(float(probs[pred_idx]), 6),
             "probabilities": [round(float(p), 6) for p in probs],
             "labels": [self._id2label.get(i, str(i)) for i in range(len(probs))],
+            "post_processing": "softmax",
             "model_id": self.model_id,
             "revision": self._loaded_revision or self.revision,
             "tokens_processed": len(encoded.ids),

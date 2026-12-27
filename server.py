@@ -34,15 +34,10 @@ from modelguard_models import (
     validate_onnx_model,
 )
 from modelguard_monitor import FEATURES, ProtectedTrafficMonitor, ResearchSandbox, prob
+from modelguard_model_registry import MODEL_REGISTRY
 from modelguard_output_defense import OrderedProbabilityQuantizer, ProbabilityVectorError
 from modelguard_text_monitor import TextTrafficMonitor
-from modelguard_text_adapter import (
-    DEFAULT_LICENSE as TEXT_MODEL_LICENSE,
-    DEFAULT_REPO_ID as TEXT_MODEL_REPO_ID,
-    DEFAULT_REVISION as TEXT_MODEL_REVISION,
-    DEFAULT_SUBDIR as TEXT_MODEL_SUBDIR,
-    TextOnnxClassifierAdapter,
-)
+from modelguard_text_adapter import TextOnnxClassifierAdapter
 
 ROOT = Path(__file__).resolve().parent
 INSTANCE_DIR = ROOT / "instance"
@@ -245,36 +240,35 @@ ACCOUNT_STORE = AccountStore(
     minute_limit=ACCOUNT_MINUTE_QUERY_LIMIT,
 )
 TEXT_MODEL_ID = "distilbert-sst2-sentiment"
-TEXT_ADAPTER = TextOnnxClassifierAdapter(
-    MODEL_STORE_PATH / TEXT_MODEL_SUBDIR,
-    model_id=TEXT_MODEL_ID,
-    repo_id=TEXT_MODEL_REPO_ID,
-    revision=TEXT_MODEL_REVISION,
-)
+TEXT_ADAPTERS: dict[str, TextOnnxClassifierAdapter] = {
+    mid: TextOnnxClassifierAdapter.from_spec(MODEL_STORE_PATH, spec)
+    for mid, spec in MODEL_REGISTRY.items()
+}
+TEXT_ADAPTER = TEXT_ADAPTERS[TEXT_MODEL_ID]
 TEXT_QUANTIZER = (
     OrderedProbabilityQuantizer(GATEWAY_QUANTIZATION_EPSILON, GATEWAY_QUANTIZER_MAX_CENTROIDS)
     if GATEWAY_PROBABILITY_FIELD
     else None
 )
-if TEXT_ADAPTER.is_available:
-    try:
-        existing_ids = {m["id"] for m in ACCOUNT_STORE.list_models(include_disabled=True)}
-        if TEXT_MODEL_ID not in existing_ids:
+try:
+    _existing_model_ids = {m["id"] for m in ACCOUNT_STORE.list_models(include_disabled=True)}
+    for _mid, _spec in MODEL_REGISTRY.items():
+        if TEXT_ADAPTERS[_mid].is_available and _mid not in _existing_model_ids:
             ACCOUNT_STORE.register_model(
-                model_id=TEXT_MODEL_ID,
-                name="DistilBERT SST-2 Sentiment",
-                task="text_classification",
-                description="English sentiment classifier (Apache-2.0, pinned ONNX revision) served on CPU from MODELGUARD_MODEL_STORE.",
+                model_id=_mid,
+                name=_spec.name,
+                task=_spec.task,
+                description=_spec.description,
                 feature_names=["text"],
-                examples=["This project is clear, honest, and helpful for learning."],
-                revision=TEXT_MODEL_REVISION,
-                license_name=TEXT_MODEL_LICENSE,
-                storage_ref="env://MODELGUARD_MODEL_STORE/distilbert-sst2-onnx",
+                examples=[_spec.example_text],
+                revision=_spec.revision,
+                license_name=_spec.license,
+                storage_ref=f"env://MODELGUARD_MODEL_STORE/{_spec.subdir}",
                 is_public_demo=True,
                 actor_label="system_startup",
             )
-    except Exception:
-        pass
+except Exception:
+    pass
 account_traffic_monitor = ProtectedTrafficMonitor()
 account_monitor_lock = threading.Lock()
 text_traffic_monitor = TextTrafficMonitor(
@@ -586,8 +580,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/account/models":
             user = self._account_user()
             models = ACCOUNT_STORE.list_models(account_id=user["id"] if user else None)
+            enriched = []
+            for m in models:
+                spec = MODEL_REGISTRY.get(m["id"])
+                if spec is not None:
+                    meta = spec.public_metadata(available=TEXT_ADAPTERS[m["id"]].is_available)
+                    enriched.append({**m, **meta})
+                else:
+                    enriched.append({
+                        **m,
+                        "runtime": "builtin_demo",
+                        "available": True,
+                        "privacy_note": "Numeric demo inputs are not stored in SQLite.",
+                        "limitation_note": "Synthetic teaching example only; not real-world validated.",
+                    })
             self.send(200, {
-                "models": models,
+                "models": enriched,
                 "limits": {
                     "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
                     "minute_limit": ACCOUNT_MINUTE_QUERY_LIMIT,
@@ -728,6 +736,7 @@ class Handler(BaseHTTPRequestHandler):
                     "onnx_available": ONNX_AVAILABLE,
                     "onnxruntime_version": ORT_VERSION,
                     "text_model_available": TEXT_ADAPTER.is_available,
+                    "text_models_available": {mid: ad.is_available for mid, ad in TEXT_ADAPTERS.items()},
                 },
             )
             return
@@ -860,23 +869,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(403, {"error": message, "account_status": user["status"], "review_reason": user.get("review_reason")})
                 return
             model_id = data.get("model_id")
-            if not isinstance(model_id, str) or model_id not in ("student-outcome-demo", "illustrative-price-formula", TEXT_MODEL_ID):
+            if not isinstance(model_id, str) or model_id not in ("student-outcome-demo", "illustrative-price-formula", *TEXT_ADAPTERS.keys()):
                 self.send(422, {"error": "Choose a model from the demo catalog."})
                 return
             if not ACCOUNT_STORE.can_access_model(user["id"], model_id):
                 self.send(403, {"error": "Your account does not have access to this model."})
                 return
 
-            if model_id == TEXT_MODEL_ID:
-                if not TEXT_ADAPTER.is_available:
-                    self.send(503, {"error": "The sentiment model weights are not available in MODELGUARD_MODEL_STORE."})
+            if model_id in TEXT_ADAPTERS:
+                adapter = TEXT_ADAPTERS[model_id]
+                spec = MODEL_REGISTRY[model_id]
+                if not adapter.is_available:
+                    self.send(503, {"error": f"Model weights for '{model_id}' are not installed in MODELGUARD_MODEL_STORE."})
                     return
                 text_in = data.get("text")
                 if not isinstance(text_in, str) or not text_in.strip():
                     self.send(422, {"error": "Enter a non-empty text string."})
                     return
-                if len(text_in.strip()) > TEXT_ADAPTER.max_chars:
-                    self.send(422, {"error": f"text exceeds the {TEXT_ADAPTER.max_chars}-character limit."})
+                if len(text_in.strip()) > adapter.max_chars:
+                    self.send(422, {"error": f"text exceeds the {adapter.max_chars}-character limit."})
                     return
                 effective_minute = min(ACCOUNT_MINUTE_QUERY_LIMIT, RISK_THROTTLE_MINUTE_LIMIT) if user.get("risk_level") == "throttle" else ACCOUNT_MINUTE_QUERY_LIMIT
                 allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute)
@@ -885,19 +896,23 @@ class Handler(BaseHTTPRequestHandler):
                     detail = "Your rolling 24-hour demo limit is reached." if reason == "daily_limit" else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
                     self.send(code, {"error": detail, "reason": reason, "queries_remaining": remaining})
                     return
+                use_quantizer = TEXT_QUANTIZER if (TEXT_QUANTIZER is not None and spec.post_processing == "softmax") else None
                 try:
-                    result = TEXT_ADAPTER.predict(text_in, quantizer=TEXT_QUANTIZER)
+                    result = adapter.predict(text_in, quantizer=use_quantizer)
                 except ValueError as exc:
                     self.send(422, {"error": str(exc)})
                     return
                 except Exception:
                     self.send(502, {"error": "Text model inference failed on the backend."})
                     return
+                obs_label = result.get("label") or (
+                    result["active_labels"][0]["label"] if result.get("active_labels") else None
+                )
                 pace_ratio = min(1.0, (ACCOUNT_DAILY_QUERY_LIMIT - remaining) / max(1, ACCOUNT_DAILY_QUERY_LIMIT))
                 mon = text_traffic_monitor.observe(
                     user["id"],
                     text_in,
-                    predicted_label=result.get("label"),
+                    predicted_label=obs_label,
                     pace_ratio=pace_ratio,
                 )
                 risk_level = mon["risk_level"]
@@ -914,10 +929,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if risk_level in ("warn", "throttle"):
                     ACCOUNT_STORE.record_risk_signal(user["id"], risk_level, mon["score"], risk_reason or "Text query pattern alert")
-                extra = {"X-ModelGuard-Output-Defense": "ordered-quantization"} if TEXT_QUANTIZER is not None else None
+                extra = {"X-ModelGuard-Output-Defense": "ordered-quantization"} if use_quantizer is not None else None
                 self.send(200, {
                     "model_id": model_id,
-                    "model_name": "DistilBERT SST-2 Sentiment",
+                    "model_name": spec.name,
                     "prediction": result,
                     "queries_remaining": remaining,
                     "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
