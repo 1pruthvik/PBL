@@ -114,17 +114,40 @@ def load_partitions(path: str | Path = DEFAULT_DATASET, *, seed: int = 2027) -> 
 
 
 def train_teacher(partitions: StudentPartitions) -> list[float]:
-    return fit(partitions.train, steps=1800, rate=0.25, l2=0.001)
+    # Selected using a stratified training-only validation split; G1/G2 are excluded.
+    return fit(partitions.train, steps=1800, rate=0.25, l2=0.001, positive_weight=0.75)
 
 
 def metrics(weights: list[float], partitions: StudentPartitions) -> dict[str, Any]:
     predictions = [predict(weights, x) for x in partitions.honest]
-    correct = sum(p == y for p, y in zip(predictions, partitions.honest_labels))
-    positive_rate = sum(partitions.honest_labels) / max(1, len(partitions.honest_labels))
+    labels = partitions.honest_labels
+    n = max(1, len(labels))
+    correct = sum(p == y for p, y in zip(predictions, labels))
+    tp = sum(p == 1 and y == 1 for p, y in zip(predictions, labels))
+    tn = sum(p == 0 and y == 0 for p, y in zip(predictions, labels))
+    fp = sum(p == 1 and y == 0 for p, y in zip(predictions, labels))
+    fn = sum(p == 0 and y == 1 for p, y in zip(predictions, labels))
+    positive_rate = sum(labels) / n
+    recall_pos = tp / max(1, tp + fn)
+    recall_neg = tn / max(1, tn + fp)
+    f1_pos = 2 * tp / max(1, 2 * tp + fp + fn)
+    f1_neg = 2 * tn / max(1, 2 * tn + fp + fn)
+    majority_label = int(positive_rate >= 0.5)
+    baseline_predictions = [majority_label] * len(labels)
+    baseline_tp = sum(p == 1 and y == 1 for p, y in zip(baseline_predictions, labels))
+    baseline_tn = sum(p == 0 and y == 0 for p, y in zip(baseline_predictions, labels))
+    baseline_fp = sum(p == 1 and y == 0 for p, y in zip(baseline_predictions, labels))
+    baseline_fn = sum(p == 0 and y == 1 for p, y in zip(baseline_predictions, labels))
+    baseline_f1_pos = 2 * baseline_tp / max(1, 2 * baseline_tp + baseline_fp + baseline_fn)
+    baseline_f1_neg = 2 * baseline_tn / max(1, 2 * baseline_tn + baseline_fp + baseline_fn)
     return {
-        "honest_rows": len(partitions.honest),
-        "honest_accuracy": correct / max(1, len(partitions.honest)),
+        "honest_rows": len(labels),
+        "honest_accuracy": correct / n,
+        "balanced_accuracy": (recall_pos + recall_neg) / 2,
+        "macro_f1": (f1_pos + f1_neg) / 2,
         "majority_baseline_accuracy": max(positive_rate, 1 - positive_rate),
+        "majority_baseline_balanced_accuracy": ((baseline_tp / max(1, baseline_tp + baseline_fn)) + (baseline_tn / max(1, baseline_tn + baseline_fp))) / 2,
+        "majority_baseline_macro_f1": (baseline_f1_pos + baseline_f1_neg) / 2,
         "honest_positive_rate": positive_rate,
         "train_rows": len(partitions.train),
         "calibration_rows": len(partitions.calibration),
@@ -143,11 +166,12 @@ class StudentResearchSandbox:
         self.teacher = train_teacher(self.partitions)
         self.teacher_acc = metrics(self.teacher, self.partitions)["honest_accuracy"]
         self.key = key or secrets.token_bytes(32)
+        self.seed = seed
         self.detector = Detector(self.partitions.calibration, lambda row: prob(self.teacher, row),
                                  cfg=config, db_path=db_path, key=self.key)
+        self.benign_fpr_calibrated, self.benign_session_count = self._measure_honest_false_alarm()
         self.model_id = f"uci-student-por-{self.partitions.source_sha256[:16]}-{seed}"
         self.feature_names = list(FEATURES)
-        self.seed = seed
         self.state: dict[str, Any] = {
             "run_id": None,
             "queries": 0,
@@ -187,6 +211,28 @@ class StudentResearchSandbox:
 
     def reset(self) -> None:
         self.state.update(run_id=None, queries=0, flags=0, fidelity=None, events=[])
+
+    def _measure_honest_false_alarm(self) -> tuple[float, int]:
+        """Replay seeded sessions from disjoint honest rows at calibrated checkpoints."""
+        rng = random.Random(self.seed + 914_037)
+        sessions = max(100, self.detector.cfg.sessions)
+        flagged = 0
+        rows = self.partitions.honest
+        if len(rows) < min(self.detector.checkpoints):
+            return 0.0, 0
+        for _ in range(sessions):
+            ordered = rng.sample(rows, k=len(rows))
+            items = []
+            session_flagged = False
+            for count, row in enumerate(ordered, start=1):
+                items.append(self.detector._encode(row))
+                if count in self.detector.limits:
+                    scores = self.detector._scores(items)
+                    if any(value > self.detector.limits[count][name] for name, value in scores.items()):
+                        session_flagged = True
+                        break
+            flagged += int(session_flagged)
+        return 100.0 * flagged / sessions, sessions
 
     def _natural_query(self, rng: random.Random) -> list[float]:
         base = rng.choice(self.partitions.attack)
@@ -288,7 +334,17 @@ class StudentResearchSandbox:
             "budget_requested": budget,
             "fidelity": round(fidelity * 100, 1),
             "teacher_accuracy": round(self.teacher_acc * 100, 1),
+            "teacher_balanced_accuracy": round(self.state["honest_metrics"]["balanced_accuracy"] * 100, 1),
+            "teacher_macro_f1": round(self.state["honest_metrics"]["macro_f1"] * 100, 1),
             "majority_baseline_accuracy": round(self.state["honest_metrics"]["majority_baseline_accuracy"] * 100, 1),
+            "majority_baseline_balanced_accuracy": round(self.state["honest_metrics"]["majority_baseline_balanced_accuracy"] * 100, 1),
+            "majority_baseline_macro_f1": round(self.state["honest_metrics"]["majority_baseline_macro_f1"] * 100, 1),
+            "teacher_beats_majority_baseline": self.teacher_acc > self.state["honest_metrics"]["majority_baseline_accuracy"],
+            "balanced_accuracy_beats_baseline": self.state["honest_metrics"]["balanced_accuracy"] > self.state["honest_metrics"]["majority_baseline_balanced_accuracy"],
+            "macro_f1_beats_baseline": self.state["honest_metrics"]["macro_f1"] > self.state["honest_metrics"]["majority_baseline_macro_f1"],
+            "benign_fpr_calibrated": round(self.benign_fpr_calibrated, 2),
+            "benign_sessions": self.benign_session_count,
+            "benign_fpr_note": "Observed on seeded sessions sampled without replacement from the disjoint honest-test rows. This small-study rate is not a production guarantee.",
             "substitute_accuracy": round(sub_acc * 100, 1),
             "flagged": flagged,
             "monitor_score": peak_score,

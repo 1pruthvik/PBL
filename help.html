@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#07111f">
+  <title>ModelGuard — Help and 3D walkthrough</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="protection-view">
+  <div class="app-shell">
+
+    <main class="main">
+      <header class="topbar site-header">
+              <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">MG</span><span>ModelGuard</span></a>
+              <nav class="site-nav" id="site-navigation" aria-label="Main navigation">
+                <a href="/" >Home</a>
+                <a href="/account.html" >Try a model</a>
+                <a href="/protection.html">Copy test</a>
+                <a href="/models.html">My models</a>
+                <a href="/help.html" aria-current="page">Help</a>
+              </nav>
+              <span class="site-status" id="api-status" role="status" aria-live="polite" data-state="checking">Checking server…</span>
+              <button class="mobile-menu" id="menu" type="button" aria-controls="site-navigation" aria-expanded="false">Menu</button>
+            </header>
+
+      <div class="page protect-page">
+        <section class="protect-intro">
+          <div>
+            <div class="overline"><span class="eyebrow-index">MODEL SAFETY</span> A SIMPLE, INTERACTIVE EXPLANATION</div>
+            <h1>See how a model gateway handles requests.</h1>
+            <p>Choose an everyday-use example or a repeated-query test. Watch requests pass through checks before the local model responds.</p>
+          </div>
+          <a class="back-link" href="account.html">TRY A MODEL <span aria-hidden="true">→</span></a>
+        </section>
+
+        <section class="demo-layout" aria-label="Interactive ModelGuard protection demo">
+          <div class="scene-card">
+            <canvas id="protection-scene" aria-label="Animated 3D illustration of a client, protection gate, and model"></canvas>
+            <div class="webgl-fallback" id="webgl-fallback" hidden>
+              <h3>The 3D view is unavailable</h3>
+              <p>The interactive request demo still works without 3D. Try either example from the panel.</p>
+            </div>
+            <div class="scene-topline">
+              <span class="scene-badge"><i></i><span>LOCAL REQUEST FLOW</span></span>
+              <button id="toggle-motion" class="scene-motion-btn" type="button" aria-pressed="false">Pause motion</button>
+            </div>
+            <div class="scene-nodes" aria-hidden="true">
+              <span><i class="node-dot node-client"></i>Example client</span>
+              <span><i class="node-dot node-gate"></i>Protection checks</span>
+              <span><i class="node-dot node-model"></i>Local model</span>
+            </div>
+            <div class="scene-caption" id="scene-mode" aria-live="polite">Ready for a demo</div>
+          </div>
+
+          <aside class="demo-panel">
+            <div class="panel-kicker">TRY A SAFE EXAMPLE</div>
+            <h2>Which request pattern?</h2>
+            <p class="panel-intro">These examples use made-up inputs and the local demo model.</p>
+
+            <div class="scenario-options" role="group" aria-label="Choose an example request pattern">
+              <button class="scenario-option is-selected" id="scenario-normal" type="button" aria-pressed="true">
+                <span class="scenario-icon scenario-icon-normal" aria-hidden="true">↗</span>
+                <span><strong>Everyday use</strong><small>A few varied example requests</small></span>
+                <span class="scenario-check" aria-hidden="true">✓</span>
+              </button>
+              <button class="scenario-option" id="scenario-patterned" type="button" aria-pressed="false">
+                <span class="scenario-icon scenario-icon-probe" aria-hidden="true">⌁</span>
+                <span><strong>Repeated-query test</strong><small>Repeated examples to exercise monitoring</small></span>
+                <span class="scenario-check" aria-hidden="true">✓</span>
+              </button>
+            </div>
+
+            <button id="walkthrough" class="scene-run" type="button">Run this example <span aria-hidden="true">→</span></button>
+            <div class="demo-progress" id="demo-progress" aria-live="polite">No requests sent yet.</div>
+
+            <section class="demo-result" aria-live="polite">
+              <div class="result-mark" id="risk-meter" aria-hidden="true">◈</div>
+              <div><span class="panel-kicker">WHAT HAPPENED</span><strong id="risk-label">Ready when you are</strong><p id="risk-detail">Choose an example and run it.</p></div>
+            </section>
+
+            <div class="model-status-card">
+              <span class="panel-kicker">MODEL IN USE</span>
+              <strong id="active-model-title">Loading local model…</strong>
+              <p id="policy-summary">Checking the local protection settings.</p>
+            </div>
+          </aside>
+        </section>
+
+        <section class="how-it-works" id="non3d-request-path">
+          <div class="section-heading">
+            <div><div class="panel-kicker">IN PLAIN ENGLISH</div><h2>What happens to a request?</h2></div>
+            <p>A warning is a risk signal about request patterns—not proof that a person is genuine or malicious.</p>
+          </div>
+          <div class="plain-steps">
+            <article class="plain-step" data-step="0"><span>01</span><div><h3>Request arrives</h3><p>The example client sends a small test input.</p></div></article>
+            <article class="plain-step" data-step="1"><span>02</span><div><h3>Checks run</h3><p>Access, request limits, and input format are checked.</p></div></article>
+            <article class="plain-step" data-step="2"><span>03</span><div><h3>Model responds</h3><p>If allowed, the local model returns its result.</p></div></article>
+          </div>
+          <details class="technical-details">
+            <summary>Show technical details</summary>
+            <p>The protected API path checks the optional bearer key, applies a per-client request limit, validates the input schema, and then performs pass-through inference. Rejections return an error instead of a fabricated prediction.</p>
+            <p>This local prototype uses in-memory rate windows. Monitoring can miss slow or diverse extraction patterns and can produce false alarms. It does not identify people or guarantee that model extraction is impossible.</p>
+          </details>
+        </section>
+
+        <section class="how-it-works" aria-labelledby="help-answers-title">
+          <div class="section-heading">
+            <div><div class="panel-kicker">HELP &amp; LIMITS</div><h2 id="help-answers-title">Common questions</h2></div>
+            <p>ModelGuard is a demonstration and research prototype. Safeguards reduce some risks; they do not prove intent or guarantee that copying cannot happen.</p>
+          </div>
+          <div class="plain-steps">
+            <article class="plain-step"><span>?</span><div><h3>What does a warning mean?</h3><p>It means a request pattern crossed a configured signal. It is not proof of copying. Ordinary use can trigger a false alarm, and slow or diverse copying attempts may not trigger one.</p></div></article>
+            <article class="plain-step"><span>?</span><div><h3>Does the example change my live model?</h3><p>No. This page uses an isolated built-in demo. The developer workspace is separate; uploading a supported model there replaces the active model for that server instance.</p></div></article>
+            <article class="plain-step"><span>?</span><div><h3>What if the page or model is unavailable?</h3><p>The server status in the top bar reports whether the API is reachable. Some text models need separately installed model files; the catalog reports availability. Try again later or use an available example.</p></div></article>
+          </div>
+          <div class="hero-buttons">
+            <a class="button-primary" href="/account.html">Try an available model <span aria-hidden="true">→</span></a>
+            <a class="button-secondary" href="/models.html">Developer workspace</a>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/site-nav.js"></script>
+  <script type="module" src="vendor/protection-scene.bundle.js"></script>
+</body>
+</html>

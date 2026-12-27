@@ -2,127 +2,104 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#07111f">
-  <title>Protection demo — ModelGuard</title>
-  <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="ui-refresh.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#FAFAF8">
+  <meta name="description" content="Run a short local example of model copying and calibrated monitoring.">
+  <title>ModelGuard — Copy test</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/site-nav.js" defer></script>
+  <script src="/copy-test.js" defer></script>
 </head>
-<body class="protection-view">
-  <div class="app-shell">
-    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
-      <a class="brand" href="/">
-        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-4.8 11.8-11 14-6.2-2.2-11-7-11-14V7l11-4Z"/><path d="m11 16 3.3 3.2 6.7-7"/></svg></span>
-        <span>MODEL<span class="brand-accent">GUARD</span><small>LOCAL MODEL LAB</small></span>
-      </a>
-      <div class="side-caption">EXPLORE</div>
-      <nav>
-        <a class="nav-item" href="/"><span aria-hidden="true">⌂</span>Home</a>
-        <a class="nav-item" href="account.html"><span aria-hidden="true">✦</span>Try a model</a>
-        <a class="nav-item selected" href="protection.html"><span aria-hidden="true">◈</span>Protection demo</a>
-        <a class="nav-item" href="/#model-management"><span aria-hidden="true">＋</span>Add your model</a>
-        <a class="nav-item" href="docs/research_notes.md"><span aria-hidden="true">↗</span>Research notes</a>
-      </nav>
-      <div class="sidebar-bottom">
-        <div class="environment"><span class="env-icon" aria-hidden="true">✓</span><div><b>LOCAL DEMO</b><p>Example traffic stays on this computer.</p></div></div>
+<body>
+  <header class="topbar site-header">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">MG</span><span>ModelGuard</span></a>
+    <nav class="site-nav" id="site-navigation" aria-label="Main navigation">
+      <a href="/">Home</a>
+      <a href="/account.html">Try a model</a>
+      <a href="/protection.html" aria-current="page">Copy test</a>
+      <a href="/models.html">My models</a>
+      <a href="/help.html">Help</a>
+    </nav>
+    <span class="site-status guard-status" id="api-status" role="status" aria-live="polite" data-guard-status data-state="checking">Checking server…</span>
+    <button class="mobile-menu" id="menu" type="button" aria-controls="site-navigation" aria-expanded="false">Menu</button>
+  </header>
+
+  <main class="page copy-test-page">
+    <div class="copy-heading">
+      <div><h1>See what a copy test can show</h1><p>Four short steps. The runs use a separate local demo and do not change live safety settings.</p></div>
+      <p class="step-count" id="step-count" aria-live="polite">Step 1 of 4</p>
+    </div>
+
+    <ol class="copy-stepper" aria-label="Copy test steps">
+      <li aria-current="step">Meet the model</li>
+      <li>Choose who asks</li>
+      <li>Run the test</li>
+      <li>What happened</li>
+    </ol>
+
+    <section class="copy-step" id="step-model" aria-labelledby="step-model-title">
+      <h2 id="step-model-title">Meet the model</h2>
+      <p>This example guesses whether a student will pass. We compare it with the simple rule “always guess pass.”</p>
+      <div id="metrics-loading" role="status" aria-live="polite">Loading measured results from the server…</div>
+      <div id="model-metrics" hidden>
+        <ul class="model-score-list">
+          <li><span>Original model on held-out students</span><strong id="model-accuracy">—</strong></li>
+          <li><span>Always guess “pass” on the same students</span><strong id="baseline-accuracy">—</strong></li>
+        </ul>
+        <p class="score-explanation" id="model-comparison-note"></p>
+        <details class="technical-details"><summary>Show technical details</summary>
+          <p id="balanced-score-note"></p>
+          <p id="dataset-note"></p>
+        </details>
       </div>
-    </aside>
+      <p class="demo-load-error" id="metrics-error" role="alert" hidden></p>
+      <div class="copy-controls"><span></span><button class="button-primary" id="step-next-1" type="button">Next</button></div>
+    </section>
 
-    <main class="main">
-      <header class="topbar">
-        <button class="mobile-menu" id="menu" type="button" aria-label="Toggle navigation menu" aria-expanded="false">☰</button>
-        <div class="breadcrumbs"><a href="/">HOME</a><span>/</span><b>PROTECTION DEMO</b></div>
-        <div class="header-right">
-          <span class="live-status" aria-live="polite"><i aria-hidden="true"></i><span id="api-status">Checking local model…</span></span>
-          <span class="scope-pill"><i aria-hidden="true"></i> ON THIS DEVICE</span>
-        </div>
-      </header>
-
-      <div class="page protect-page">
-        <section class="protect-intro">
-          <div>
-            <div class="overline"><span class="eyebrow-index">MODEL SAFETY</span> A SIMPLE, INTERACTIVE EXPLANATION</div>
-            <h1>See how a model gateway handles requests.</h1>
-            <p>Choose an everyday-use example or a repeated-query test. Watch requests pass through checks before the local model responds.</p>
-          </div>
-          <a class="back-link" href="account.html">TRY A MODEL <span aria-hidden="true">→</span></a>
-        </section>
-
-        <section class="demo-layout" aria-label="Interactive ModelGuard protection demo">
-          <div class="scene-card">
-            <canvas id="protection-scene" aria-label="Animated 3D illustration of a client, protection gate, and model"></canvas>
-            <div class="webgl-fallback" id="webgl-fallback" hidden>
-              <h3>The 3D view is unavailable</h3>
-              <p>The interactive request demo still works without 3D. Try either example from the panel.</p>
-            </div>
-            <div class="scene-topline">
-              <span class="scene-badge"><i></i><span>LOCAL REQUEST FLOW</span></span>
-              <button id="toggle-motion" class="scene-motion-btn" type="button" aria-pressed="false">Pause motion</button>
-            </div>
-            <div class="scene-nodes" aria-hidden="true">
-              <span><i class="node-dot node-client"></i>Example client</span>
-              <span><i class="node-dot node-gate"></i>Protection checks</span>
-              <span><i class="node-dot node-model"></i>Local model</span>
-            </div>
-            <div class="scene-caption" id="scene-mode" aria-live="polite">Ready for a demo</div>
-          </div>
-
-          <aside class="demo-panel">
-            <div class="panel-kicker">TRY A SAFE EXAMPLE</div>
-            <h2>Which request pattern?</h2>
-            <p class="panel-intro">These examples use made-up inputs and the local demo model.</p>
-
-            <div class="scenario-options" role="group" aria-label="Choose an example request pattern">
-              <button class="scenario-option is-selected" id="scenario-normal" type="button" aria-pressed="true">
-                <span class="scenario-icon scenario-icon-normal" aria-hidden="true">↗</span>
-                <span><strong>Everyday use</strong><small>A few varied example requests</small></span>
-                <span class="scenario-check" aria-hidden="true">✓</span>
-              </button>
-              <button class="scenario-option" id="scenario-patterned" type="button" aria-pressed="false">
-                <span class="scenario-icon scenario-icon-probe" aria-hidden="true">⌁</span>
-                <span><strong>Repeated-query test</strong><small>Repeated examples to exercise monitoring</small></span>
-                <span class="scenario-check" aria-hidden="true">✓</span>
-              </button>
-            </div>
-
-            <button id="walkthrough" class="scene-run" type="button">Run this example <span aria-hidden="true">→</span></button>
-            <div class="demo-progress" id="demo-progress" aria-live="polite">No requests sent yet.</div>
-
-            <section class="demo-result" aria-live="polite">
-              <div class="result-mark" id="risk-meter" aria-hidden="true">◈</div>
-              <div><span class="panel-kicker">WHAT HAPPENED</span><strong id="risk-label">Ready when you are</strong><p id="risk-detail">Choose an example and run it.</p></div>
-            </section>
-
-            <div class="model-status-card">
-              <span class="panel-kicker">MODEL IN USE</span>
-              <strong id="active-model-title">Loading local model…</strong>
-              <p id="policy-summary">Checking the local protection settings.</p>
-            </div>
-          </aside>
-        </section>
-
-        <section class="how-it-works" id="non3d-request-path">
-          <div class="section-heading">
-            <div><div class="panel-kicker">IN PLAIN ENGLISH</div><h2>What happens to a request?</h2></div>
-            <p>A warning is a risk signal about request patterns—not proof that a person is genuine or malicious.</p>
-          </div>
-          <div class="plain-steps" role="list">
-            <article class="plain-step" data-step="0" role="listitem"><span>01</span><div><h3>Request arrives</h3><p>The example client sends a small test input.</p></div></article>
-            <article class="plain-step" data-step="1" role="listitem"><span>02</span><div><h3>Checks run</h3><p>Access, request limits, and input format are checked.</p></div></article>
-            <article class="plain-step" data-step="2" role="listitem"><span>03</span><div><h3>Model responds</h3><p>If allowed, the local model returns its result.</p></div></article>
-          </div>
-          <details class="technical-details">
-            <summary>Show technical details</summary>
-            <p>The protected API path checks the optional bearer key, applies a per-client request limit, validates the input schema, and then performs pass-through inference. Rejections return an error instead of a fabricated prediction.</p>
-            <p>This local prototype uses in-memory rate windows. Monitoring can miss slow or diverse extraction patterns and can produce false alarms. It does not identify people or guarantee that model extraction is impossible.</p>
-          </details>
-        </section>
+    <section class="copy-step" id="step-asker" aria-labelledby="step-asker-title" hidden>
+      <h2 id="step-asker-title">Choose who is asking</h2>
+      <p>Pick one example. These are test patterns, not labels for real people.</p>
+      <div class="chooser-grid" role="group" aria-label="Choose an example question pattern">
+        <button class="chooser-card" type="button" data-scenario="honest" aria-pressed="true"><strong>An honest user</strong><span>A few ordinary, varied questions.</span></button>
+        <button class="chooser-card" type="button" data-scenario="random" aria-pressed="false"><strong>Someone asking random questions</strong><span>Many broad, varied questions.</span></button>
+        <button class="chooser-card" type="button" data-scenario="careful" aria-pressed="false"><strong>Someone careful who looks normal</strong><span>Slower questions that resemble ordinary use.</span></button>
       </div>
-    </main>
-  </div>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="vendor/protection-scene.bundle.js"></script>
+      <div class="copy-controls"><button class="button-secondary" id="step-back-2" type="button">Back</button><button class="button-primary" id="step-next-2" type="button">Next</button></div>
+    </section>
+
+    <section class="copy-step" id="step-run" aria-labelledby="step-run-title" hidden>
+      <h2 id="step-run-title">Run the test</h2>
+      <p>The same example is run in two fresh demo sessions so you can compare the setting on and off.</p>
+      <label class="demo-toggle"><input id="protection-switch" type="checkbox" checked><span>Protection on for this demo<small>This changes only the isolated comparison. It never changes live safety settings.</small></span></label>
+      <progress id="run-progress" max="1" value="0" aria-label="Copy test progress"></progress>
+      <div class="copy-flow" id="copy-flow" aria-label="A question passes through a check before reaching the model">
+        <div class="flow-node">Question<small>Example input</small></div>
+        <span class="flow-link" aria-hidden="true"><i class="flow-packet"></i>→</span>
+        <div class="flow-gate" aria-hidden="true"></div>
+        <span class="flow-link" aria-hidden="true"><i class="flow-packet"></i>→</span>
+        <div class="flow-node">Student model<small>Pass or not pass</small></div>
+      </div>
+      <p class="demo-progress" id="demo-progress" role="status" aria-live="polite">Ready. No questions have been sent.</p>
+      <button class="button-primary run-test-button" id="run-copy-test" type="button">Run the test</button>
+      <div class="copy-controls"><button class="button-secondary" id="step-back-3" type="button">Back</button><span></span></div>
+    </section>
+
+    <section class="copy-step" id="step-result" aria-labelledby="step-result-title" hidden>
+      <h2 id="step-result-title">What happened</h2>
+      <p class="result-headline" id="result-headline" role="status" aria-live="polite"></p>
+      <div class="result-grid" aria-label="Results from the selected run">
+        <div class="result-measure"><strong id="result-answered">—</strong><span>Questions answered</span></div>
+        <div class="result-measure"><strong id="result-agreement">—</strong><span>How often the copy agrees</span></div>
+        <div class="result-measure"><strong id="result-stopped">—</strong><span>Was this user stopped?</span></div>
+      </div>
+      <div class="comparison" aria-label="Comparison of protection on and off">
+        <div class="comparison-row" data-mode="on"><span>Protection on</span><div class="comparison-track"><div class="comparison-fill" id="bar-on"></div></div><strong id="count-on">—</strong></div>
+        <div class="comparison-row" data-mode="off"><span>Protection off</span><div class="comparison-track"><div class="comparison-fill" id="bar-off"></div></div><strong id="count-off">—</strong></div>
+      </div>
+      <p id="comparison-explanation"></p>
+      <div class="what-not"><h3>What this does not show</h3><p id="study-limits">This small local test cannot prove that copying is impossible or predict results for other models or people.</p></div>
+      <div class="copy-controls"><button class="button-secondary" id="step-back-4" type="button">Back</button><button class="button-primary" id="run-again" type="button">Run another test</button></div>
+    </section>
+  </main>
 </body>
 </html>

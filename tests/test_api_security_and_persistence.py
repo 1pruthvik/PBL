@@ -95,6 +95,18 @@ class ProtectedApiIntegrationTests(unittest.TestCase):
         self.assertEqual(second_headers["X-ModelGuard-Output-Defense"], "ordered-quantization")
         self.assertEqual(max(range(2), key=first["probabilities"].__getitem__), max(range(2), key=second["probabilities"].__getitem__))
 
+    def test_builtin_demo_guard_and_baseline_status_are_public_and_calibrated(self):
+        code, _, health = self._req("/api/health")
+        self.assertEqual(code, 200)
+        self.assertTrue(health["demo_guard_active"])
+        prediction_code, _, prediction = self._req("/api/predict", method="POST", body={"features": [0.5, 0.5, 0.5, 0.5]})
+        self.assertEqual(prediction_code, 200)
+        self.assertEqual(prediction["monitoring_status"], "active")
+        metrics = health["demo_model_metrics"]
+        self.assertGreater(metrics["holdout_rows"], 0)
+        self.assertIn("benign_fpr_study_pct", health)
+        self.assertIn("benign_fpr_study_sessions", health)
+
     def test_auth_enforced_and_key_never_leaked_in_status(self):
         server.API_KEY = "unit-test-secret-key"
         status, _, body = self._req("/api/model")
@@ -181,7 +193,7 @@ class ProtectedApiIntegrationTests(unittest.TestCase):
         # Reset restores demo teacher and deletes persisted files
         code, _, rst = self._req("/api/model/reset", method="POST", body={})
         self.assertEqual(code, 200)
-        self.assertEqual(rst["model"]["model_id"], "local-teacher")
+        self.assertEqual(rst["model"]["model_id"], server.default_model["model_id"])
         self.assertFalse(server.MODEL_FILE.exists())
 
     def test_raw_onnx_upload_persistence_and_restore(self):
@@ -223,6 +235,11 @@ class ProtectedApiIntegrationTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("run_id", res)
         self.assertIn("teacher_accuracy", res)
+        self.assertIn("teacher_balanced_accuracy", res)
+        self.assertIn("teacher_macro_f1", res)
+        self.assertIn("majority_baseline_accuracy", res)
+        self.assertIn("benign_fpr_calibrated", res)
+        self.assertIn("benign_sessions", res)
         self.assertIn("substitute_accuracy", res)
         self.assertIn("fidelity", res)
         self.assertIn("benign_fpr_calibrated", res)

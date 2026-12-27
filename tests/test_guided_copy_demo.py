@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import server
+
+
+class GuidedCopyDemoApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def call(self, scenario):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/demo/run",
+            data=json.dumps({"scenario": scenario}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read() or b"{}")
+
+    def test_all_three_asker_scenarios_are_isolated_and_require_no_operator_key(self):
+        original_policy = dict(server.state["policy"])
+        original_model = server.active_model
+        for scenario in ("honest", "random", "careful"):
+            with self.subTest(scenario=scenario):
+                status, result = self.call(scenario)
+                self.assertEqual(status, 200)
+                self.assertTrue(result["demo_only"])
+                self.assertEqual(result["scenario"], scenario)
+                self.assertTrue(result["guard_active"])
+                self.assertIsInstance(result["protection_on"]["queries_answered"], int)
+                self.assertIsInstance(result["protection_off"]["queries_answered"], int)
+                self.assertFalse(result["protection_off"]["stopped"])
+                if scenario == "honest":
+                    self.assertIsNone(result["protection_on"]["copy_agreement_pct"])
+                else:
+                    self.assertIsInstance(result["protection_on"]["copy_agreement_pct"], (int, float))
+                self.assertEqual(server.state["policy"], original_policy)
+                self.assertIs(server.active_model, original_model)
+
+    def test_unknown_demo_scenario_is_rejected(self):
+        status, body = self.call("not-a-supported-option")
+        self.assertEqual(status, 422)
+        self.assertIn("error", body)
+
+
+if __name__ == "__main__":
+    unittest.main()

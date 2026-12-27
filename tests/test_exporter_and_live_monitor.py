@@ -144,39 +144,30 @@ class ExporterAndLiveMonitorTests(unittest.TestCase):
         self.assertTrue(parity["all_passed"])
         self.assertLessEqual(parity["max_abs_diff"], 1e-4)
 
-    def test_live_predict_pattern_monitor_flags_and_optionally_throttles_without_altering_output(self):
+    def test_uncalibrated_model_is_never_reported_as_guarded(self):
         stock_model = json.loads((server.ROOT / "examples" / "stock_price_linear.json").read_text(encoding="utf-8"))
         code, _, _ = self._req("/api/model/upload", method="POST", body=stock_model)
         self.assertEqual(code, 200)
 
-        # Normal varied usage stays unflagged
-        for i in range(6):
-            code, _, res = self._req("/api/predict", method="POST", body={"features": [100 + i * 5, 102 + i * 5, 98 + i * 5, 20 + i]})
+        for i in range(20):
+            code, _, result = self._req("/api/predict", method="POST", body={
+                "features": [100 + i * 5, 102 + i * 5, 98 + i * 5, 20 + i]
+            })
             self.assertEqual(code, 200)
-            self.assertEqual(res["policy_action"], "pass_through")
+            self.assertEqual(result["policy_action"], "pass_through")
+            self.assertEqual(result["monitoring_status"], "off")
+            self.assertNotIn("monitor_alert", result)
 
-        # Repeated duplicate probing triggers alert while still passing exact prediction through when block_flagged=False
-        last_res = None
-        for _ in range(14):
-            code, _, last_res = self._req("/api/predict", method="POST", body={"features": [150.0, 152.0, 148.0, 50.0]})
-            self.assertEqual(code, 200)
-            self.assertAlmostEqual(last_res["prediction"], 150.4, places=10)
-        self.assertEqual(last_res["policy_action"], "pass_through_flagged")
-        self.assertIn("monitor_alert", last_res)
-
-        # Enabling block_flagged rejects subsequent flagged probing with HTTP 429 and no fake prediction
-        code, _, pol = self._req(
+        code, _, policy = self._req(
             "/api/policy", method="POST", body={"block_flagged": True},
             headers={"Authorization": "Bearer live-monitor-admin-key"},
         )
         self.assertEqual(code, 200)
-        self.assertTrue(pol["policy"]["block_flagged"])
-
-        code, headers, blocked = self._req("/api/predict", method="POST", body={"features": [150.0, 152.0, 148.0, 50.0]})
-        self.assertEqual(code, 429)
-        self.assertIn("Retry-After", headers)
-        self.assertEqual(blocked["policy_action"], "blocked_by_pattern_monitor")
-        self.assertNotIn("prediction", blocked)
+        self.assertTrue(policy["policy"]["block_flagged"])
+        code, _, result = self._req("/api/predict", method="POST", body={"features": [150.0, 152.0, 148.0, 50.0]})
+        self.assertEqual(code, 200)
+        self.assertEqual(result["monitoring_status"], "off")
+        self.assertEqual(result["policy_action"], "pass_through")
 
 
 if __name__ == "__main__":

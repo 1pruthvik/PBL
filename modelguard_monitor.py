@@ -12,19 +12,21 @@ def sigmoid(z: float) -> float:
     return 1.0 / (1.0 + math.exp(-z))
 
 
-def fit(rows: list[tuple[list[float], int]], steps: int = 1400, rate: float = 0.28, l2: float = 0.001) -> list[float]:
+def fit(rows: list[tuple[list[float], int]], steps: int = 1400, rate: float = 0.28, l2: float = 0.001, positive_weight: float = 1.0) -> list[float]:
     if not rows or not rows[0][0]:
         raise ValueError("training rows must be non-empty and have features")
     dimension = len(rows[0][0])
     if any(len(x) != dimension or y not in (0, 1) for x, y in rows):
         raise ValueError("training rows must have a consistent numeric shape and binary labels")
+    if not math.isfinite(positive_weight) or positive_weight <= 0:
+        raise ValueError("positive_weight must be a finite positive number")
     weights = [0.0] * (dimension + 1)
     n = len(rows)
     for _ in range(steps):
         gradient = [0.0] * (dimension + 1)
         for x, target in rows:
             xx = [1.0] + x
-            error = sigmoid(sum(a * b for a, b in zip(weights, xx))) - target
+            error = (sigmoid(sum(a * b for a, b in zip(weights, xx))) - target) * (positive_weight if target == 1 else 1.0)
             for j, value in enumerate(xx):
                 gradient[j] += error * value
         for j in range(dimension + 1):

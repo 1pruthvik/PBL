@@ -69,23 +69,36 @@ class AccountPortalApiTests(unittest.TestCase):
         status, catalog = self.request("/api/account/models")
         self.assertEqual(status, 200)
         self.assertEqual({m["id"] for m in catalog["models"]}, {"student-outcome-demo", "illustrative-price-formula"})
+        student = next(m for m in catalog["models"] if m["id"] == "student-outcome-demo")
+        self.assertEqual([field["name"] for field in student["input_schema"]], ["age", "studytime", "failures", "absences"])
+        self.assertIn("quality_metrics", student)
+        self.assertLess(student["quality_metrics"]["accuracy_pct"], student["quality_metrics"]["baseline_accuracy_pct"])
+        self.assertIn("less accurate", student["limitation_note"])
+        status, response = self.request("/api/account/predict", {"model_id": "student-outcome-demo", "input_values": {"age": 17, "studytime": 2, "failures": 0, "absences": 2}}, "POST", {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        status, _bad = self.request("/api/account/predict", {"model_id": "student-outcome-demo", "input_values": {"age": 99, "studytime": 2, "failures": 0, "absences": 2}}, "POST", {"Content-Type": "application/json"})
+        self.assertEqual(status, 422)
         status, prediction = self.request("/api/account/predict", {
             "model_id": "student-outcome-demo", "features": [0.68, 0.54, 0.48, 0.55]
         }, "POST", {"Content-Type": "application/json"})
         self.assertEqual(status, 200)
-        self.assertEqual(prediction["queries_remaining"], 49)
+        self.assertEqual(prediction["queries_remaining"], 48)
         status, price = self.request("/api/account/predict", {
             "model_id": "illustrative-price-formula", "features": [150.0, 152.0, 148.0, 50.0]
         }, "POST", {"Content-Type": "application/json"})
         self.assertEqual(status, 200)
         self.assertEqual(price["prediction"]["output_name"], "next_close_price")
 
-    def test_repeated_queries_create_review_hold_and_operator_can_restore(self):
+    def test_varied_queries_create_review_hold_and_operator_can_restore(self):
         self.assertEqual(self.signup("review@example.test")[0], 201)
-        payload = {"model_id": "student-outcome-demo", "features": [0.5, 0.5, 0.5, 0.5]}
         status = 200
-        for _ in range(12):
+        result = {}
+        for index in range(40):
+            value = ((index * 73) % 997) / 996
+            payload = {"model_id": "student-outcome-demo", "features": [value, (value + 0.25) % 1.0, (value + 0.5) % 1.0, (value + 0.75) % 1.0]}
             status, result = self.request("/api/account/predict", payload, "POST", {"Content-Type": "application/json"})
+            if status == 403:
+                break
         self.assertEqual(status, 403)
         self.assertEqual(result["account_status"], "review")
         status, accounts = self.request("/api/admin/accounts", headers={"Authorization": "Bearer test-operator-secret"})

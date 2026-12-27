@@ -50,13 +50,15 @@ budget.addEventListener('input', () => {
 
 function render(s) {
   state = s;
-  $('#api-status').textContent = s.api === 'local-only' ? 'Local model · ready' : 'Connected';
   $('#model-name').textContent = s.model;
   $('#train-count').textContent = `${s.trained_on.toLocaleString()} generated training rows`;
   $('#teacher-accuracy').innerHTML = `${s.teacher_accuracy}<small>%</small>`;
-  if (s.calibration) {
-    $('#benign-fpr').innerHTML = `${s.calibration.heldout_benign_fpr}<small>%</small>`;
-    $('#calibration-info').textContent = `${s.calibration.heldout_benign_sessions} benign sessions · thr ${s.calibration.calibrated_threshold}`;
+  if (s.calibration && Number.isFinite(s.calibration.false_alarm_target) && Number.isInteger(s.calibration.calibration_rows)) {
+    $('#benign-fpr').textContent = `${(s.calibration.false_alarm_target * 100).toFixed(1)}%`;
+    $('#calibration-info').textContent = `Target from ${s.calibration.calibration_rows} calibration records; not a measured live false-alarm rate.`;
+  } else {
+    $('#benign-fpr').textContent = 'Not available';
+    $('#calibration-info').textContent = 'The server did not provide calibration details.';
   }
   $('#query-count').textContent = (s.queries || 0).toLocaleString();
   $('#session-state').textContent = s.queries ? 'Active session' : 'Awaiting run';
@@ -94,26 +96,12 @@ async function refresh() {
     render(await api('/api/state'));
   } catch (e) {
     if (e.status === 401) {
-      $('#api-status').textContent = 'API key required';
       showStudyError('A user API key is required to view the research workspace. Enter the API key under For developers; this is separate from the operator key used to change safety policies.');
     } else {
-      $('#api-status').textContent = 'Model offline';
       showStudyError(`Unable to reach the local model API: ${e.message}. Run python server.py to start the authorized lab.`);
     }
   }
 }
-
-const menuBtn = $('#menu');
-menuBtn.addEventListener('click', () => {
-  const open = $('#sidebar').classList.toggle('open');
-  menuBtn.setAttribute('aria-expanded', String(open));
-});
-document.querySelectorAll('.nav-item').forEach((a) =>
-  a.addEventListener('click', () => {
-    $('#sidebar').classList.remove('open');
-    menuBtn.setAttribute('aria-expanded', 'false');
-  })
-);
 
 function setPolicyReadOnly(readOnly, message = '') {
   for (const id of ['rate-limit', 'pattern-detect', 'block-flagged', 'confidence']) {

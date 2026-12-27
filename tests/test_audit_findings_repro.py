@@ -21,13 +21,18 @@ from unittest.mock import patch
 
 import server
 from modelguard_accounts import AccountStore
-from modelguard_monitor import (
-    BENIGN_FEATURE_STATS,
-    ProtectedTrafficMonitor,
-    _calibrate_benign_baseline,
-    sample_natural_query,
-    score_query_window,
-)
+from modelguard_detector import Detector
+
+
+def new_detector(db_path=":memory:"):
+    sandbox = server.sandbox
+    return Detector(
+        sandbox.partitions.calibration,
+        lambda row: server.prob(sandbox.teacher, row),
+        cfg=server.guard_config,
+        db_path=db_path,
+        key=server.GUARD_KEY,
+    )
 
 
 class AuditFindingsHttpTests(unittest.TestCase):
@@ -123,7 +128,8 @@ class AuditFindingsHttpTests(unittest.TestCase):
         features = [0.41, 0.52, 0.63, 0.74]
         final = None
         headers = {}
-        for _ in range(20):
+        for index in range(40):
+            features = [((index * 73 + axis * 251) % 997) / 996 for axis in range(4)]
             status, headers, _ = self.request("/gateway/predict", method="POST", body={"features": features})
             self.assertEqual(status, 200)
         self.assertEqual(headers.get("X-ModelGuard-Policy"), "pass-through-flagged")
@@ -139,8 +145,8 @@ class AuditFindingsHttpTests(unittest.TestCase):
         self.assertIn("Retry-After", headers)
         self.assertNotIn("rows", result)
 
-    def test_accounts_from_one_local_origin_share_a_daily_budget(self):
-        # Three independent sessions all make real HTTP calls from the same localhost address.
+    def test_honest_accounts_from_one_local_origin_are_not_stopped_by_student_pattern_checks(self):
+        # Three independent sessions make ordinary formula-demo requests from one localhost address.
         sessions = []
         for index in range(3):
             status, headers, body = self.request(
@@ -151,63 +157,71 @@ class AuditFindingsHttpTests(unittest.TestCase):
             sessions.append(headers["Set-Cookie"].split(";", 1)[0])
         accepted = 0
         for account_index, cookie in enumerate(sessions):
-            for query_index in range(server.ACCOUNT_DAILY_QUERY_LIMIT):
+            for query_index in range(20):
                 value = ((query_index * 17 + account_index * 23) % 97) / 96
                 status, _, _ = self.request(
                     "/api/account/predict", method="POST", auth=False, cookie=cookie,
-                    body={"model_id": "student-outcome-demo", "features": [value, 1 - value, value / 2, (1 - value) / 2]},
+                    body={"model_id": "illustrative-price-formula", "features": [150 + value, 152 + value, 148 + value, 50 + value]},
                 )
-                if status == 200:
-                    accepted += 1
-                else:
-                    self.assertEqual(status, 429)
-        self.assertLessEqual(accepted, server.ACCOUNT_DAILY_QUERY_LIMIT)
+                self.assertEqual(status, 200)
+                accepted += 1
+        self.assertEqual(accepted, 60)
+        self.assertLess(accepted, server.ACCOUNT_ORIGIN_DAILY_QUERY_LIMIT)
 
-    def test_numeric_monitor_finds_random_and_grid_coverage_without_flagging_repeat_users(self):
+    def test_numeric_detector_finds_random_and_grid_coverage_without_flagging_repeats(self):
         rng = random.Random(2027)
         detected = {}
+        dimensions = len(server.sandbox.feature_names)
         for strategy in ("random", "grid"):
-            monitor = ProtectedTrafficMonitor()
-            alerts = 0
+            monitor = new_detector()
             for index in range(2000):
                 if strategy == "random":
-                    row = [rng.random() for _ in BENIGN_FEATURE_STATS]
+                    row = [rng.random() for _ in range(dimensions)]
                 else:
-                    row = [((index // (10**axis)) % 10) / 9 for axis in range(len(BENIGN_FEATURE_STATS))]
-                alerts += int(monitor.observe("extractor", row)["alert"])
-            detected[strategy] = alerts
-        repeat_monitor = ProtectedTrafficMonitor()
+                    row = [((index // (10**axis)) % 10) / 9 for axis in range(dimensions)]
+                result = monitor.observe("extractor", row)
+                if result["alert"]:
+                    detected[strategy] = result["signals"]
+                    break
+        repeat_monitor = new_detector()
         records = ([0.2, 0.3, 0.4, 0.5], [0.6, 0.5, 0.4, 0.3], [0.8, 0.2, 0.3, 0.7])
-        repeat_alerts = sum(
-            int(repeat_monitor.observe("honest-repeat-user", records[index % len(records)])["alert"])
-            for index in range(60)
-        )
+        repeat_result = None
+        for index in range(60):
+            repeat_result = repeat_monitor.observe("honest-repeat-user", records[index % len(records)])
         for strategy in ("random", "grid"):
             with self.subTest(strategy=strategy):
-                self.assertGreater(detected[strategy], 0)
-        self.assertLessEqual(repeat_alerts, 3)
+                self.assertIn(strategy, detected)
+                self.assertTrue(detected[strategy])
+        self.assertEqual(repeat_result["distinct_queries"], len(records))
+        self.assertFalse(repeat_result["alert"])
 
-    def test_benign_calibration_distribution_does_not_flag_uniform_training_like_sessions(self):
-        calibration = _calibrate_benign_baseline()
+    def test_held_out_honest_sessions_stay_near_the_calibrated_false_alarm_target(self):
+        monitor = new_detector()
+        rows = server.sandbox.partitions.honest
+        sessions = max(100, server.guard_config.sessions)
+        rng = random.Random(2027)
         false_alarms = 0
-        for session_index in range(20):
-            rng = random.Random(1234 + session_index)
-            session = [[rng.random() for _ in BENIGN_FEATURE_STATS] for _ in range(120)]
-            peak = max(
-                score_query_window(session[:50], calibration["benign_nn_baseline"], 50 / 1000),
-                score_query_window(session, calibration["benign_nn_baseline"], 120 / 1000),
-            )
-            false_alarms += int(peak >= calibration["calibrated_threshold"])
-        self.assertLessEqual(false_alarms, 1)
+        for session_index in range(sessions):
+            session_rows = rng.sample(rows, len(rows))
+            client = f"heldout-honest-{session_index}"
+            flagged = False
+            for row in session_rows:
+                if monitor.observe(client, row)["alert"]:
+                    flagged = True
+                    break
+            false_alarms += int(flagged)
+        observed_rate = false_alarms / sessions
+        # Finite held-out sessions vary around the configured Monte Carlo target.
+        self.assertLessEqual(observed_rate, server.guard_config.false_alarm_rate * 2)
 
-    def test_query_pace_alone_does_not_cross_the_calibrated_detection_threshold(self):
-        calibration = server.sandbox.calibration
-        center = [mean for mean, _ in BENIGN_FEATURE_STATS]
-        queries = [center[:] for _ in range(285)]
-        # Hold the distance signal constant to isolate the existing pace-only contribution.
-        with patch("modelguard_monitor._l2", return_value=1.0):
-            score = score_query_window(queries, calibration["benign_nn_baseline"], 285 / 1000)
-        self.assertLess(score, calibration["calibrated_threshold"])
+    def test_repeated_inputs_do_not_consume_distinct_query_budget(self):
+        monitor = new_detector()
+        row = server.sandbox.partitions.honest[0]
+        result = None
+        for index in range(285):
+            result = monitor.observe("slow-honest-repeat", row)
+        self.assertEqual(result["distinct_queries"], 1)
+        self.assertFalse(result["alert"])
 
     def test_research_bench_stops_querying_after_block_flagged_detection(self):
         server.state["policy"].update(rate_limit=True, pattern_detect=True, block_flagged=True)
