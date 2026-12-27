@@ -931,23 +931,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(code, {"error": detail, "reason": reason, "queries_remaining": remaining})
                     return
                 use_quantizer = TEXT_QUANTIZER if (TEXT_QUANTIZER is not None and spec.post_processing == "softmax") else None
-                try:
-                    result = adapter.predict(text_in, quantizer=use_quantizer)
-                except ValueError as exc:
-                    self.send(422, {"error": str(exc)})
-                    return
-                except Exception:
-                    self.send(502, {"error": "Text model inference failed on the backend."})
-                    return
-                obs_label = result.get("label") or (
-                    result["active_labels"][0]["label"] if result.get("active_labels") else None
-                )
                 pace_ratio = min(1.0, (ACCOUNT_DAILY_QUERY_LIMIT - remaining) / max(1, ACCOUNT_DAILY_QUERY_LIMIT))
+                # Make the risk decision before invoking text inference. The monitor
+                # stores only ephemeral keyed digests/sketches; it does not need logits.
                 mon = text_traffic_monitor.observe(
-                    user["id"],
-                    text_in,
-                    predicted_label=obs_label,
-                    pace_ratio=pace_ratio,
+                    user["id"], text_in, predicted_label=None, pace_ratio=pace_ratio,
                 )
                 risk_level = mon["risk_level"]
                 risk_reason = mon["reason"]
@@ -963,6 +951,14 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if risk_level in ("warn", "throttle"):
                     ACCOUNT_STORE.record_risk_signal(user["id"], risk_level, mon["score"], risk_reason or "Text query pattern alert")
+                try:
+                    result = adapter.predict(text_in, quantizer=use_quantizer)
+                except ValueError as exc:
+                    self.send(422, {"error": str(exc)})
+                    return
+                except Exception:
+                    self.send(502, {"error": "Text model inference failed on the backend."})
+                    return
                 extra = {"X-ModelGuard-Output-Defense": "ordered-quantization"} if use_quantizer is not None else None
                 self.send(200, {
                     "model_id": model_id,
