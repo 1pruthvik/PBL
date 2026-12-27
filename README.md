@@ -15,9 +15,9 @@ By default, the local server binds `127.0.0.1:8000` (open `http://localhost:8000
 Optional environment variables (validated on startup):
 - `MODELGUARD_HOST`: bind host (default `127.0.0.1`)
 - `PORT`: TCP port `1..65535` (default `8000`)
-- `MODELGUARD_API_KEY`: optional bearer key required on `POST /api/model/upload`, `POST /api/model/reset`, `POST /api/predict`, `POST /gateway/predict`, `POST /api/parity`, and `GET /api/audit` (never embedded in browser code or returned by status endpoints)
-- `MODELGUARD_ADMIN_KEY`: optional separate bearer key that enables operator account review endpoints (`GET /api/admin/accounts`, `POST /api/admin/account-status`); keep it server-side only
-- `MODELGUARD_ACCOUNT_DAILY_QUERIES`, `MODELGUARD_ACCOUNT_MINUTE_QUERIES`: per-account demo limits (defaults 40 per rolling 24 hours and 12 per minute)
+- `MODELGUARD_API_KEY`: optional bearer key required on model upload/reset, protected prediction, gateway, parity, audit, and the extraction research state/run/reset endpoints (never embedded in browser code or returned by status endpoints)
+- `MODELGUARD_ADMIN_KEY`: separate operator bearer key for account review and policy changes (`/api/admin/*`, `POST /api/policy`); active admin-role sessions are also accepted. Keep it server-side only.
+- `MODELGUARD_ACCOUNT_DAILY_QUERIES`, `MODELGUARD_ACCOUNT_MINUTE_QUERIES`: per-account demo limits (defaults 40 per rolling 24 hours and 12 per minute); API account predictions also share a persisted rolling daily budget per source address across accounts.
 - `MODELGUARD_COOKIE_SECURE`: set `true` when served through HTTPS to mark account session cookies Secure (default `false` for local HTTP demo only)
 - `MODELGUARD_RPM`: per-client requests-per-minute cap `1..6000` (default `120`)
 - `MODELGUARD_MAX_MODEL_BYTES`: max upload size in bytes `10000..20000000` (default `5000000`)
@@ -62,7 +62,7 @@ This is a local prototype, not a production identity or billing service: no emai
 
 ## Isolated extraction study & monitoring
 
-The extraction study (`GET /api/state`, `POST /api/run`, `POST /api/policy`, `POST /api/reset`) runs **only** against the project's isolated synthetic 4-feature logistic regression teacher and held-out synthetic split—never against your uploaded model. It evaluates random, adaptive uncertainty, natural-like, and low-rate natural probing strategies using a benign-calibrated input-distance/rate monitor, reporting teacher accuracy, substitute accuracy, substitute–teacher agreement, held-out benign false-positive rate, detection delay, and per-query latency separately under each run ID.
+The extraction study (`GET /api/state`, `POST /api/run`, `POST /api/policy`, `POST /api/reset`) runs **only** against the project's isolated synthetic 4-feature logistic regression teacher and held-out synthetic split—never against your uploaded model. When `MODELGUARD_API_KEY` is configured, state/run/reset require its bearer token; policy changes require `MODELGUARD_ADMIN_KEY` or an active admin-role session. The current research simulator is still under remediation: its strategy labels, output modes, substitute families, and enforcement behavior are not yet a valid API-only extraction benchmark. Do not interpret its existing numbers as measured defense effectiveness.
 
 ## Local endpoints
 

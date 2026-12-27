@@ -28,7 +28,7 @@ class Stage2AccountStoreTests(unittest.TestCase):
 
     def test_versioned_migrations_and_v1_upgrade(self):
         versions = [m["version"] for m in self.store.applied_migrations()]
-        self.assertEqual(versions, [1, 2])
+        self.assertEqual(versions, [1, 2, 3])
 
         # Build a legacy v1 SQLite database with a scrypt-hashed account
         legacy_path = Path(self.temp.name) / "legacy_v1.sqlite3"
@@ -73,7 +73,7 @@ class Stage2AccountStoreTests(unittest.TestCase):
             db.commit()
 
         upgraded = AccountStore(legacy_path, daily_limit=20, minute_limit=10)
-        self.assertEqual([m["version"] for m in upgraded.applied_migrations()], [1, 2])
+        self.assertEqual([m["version"] for m in upgraded.applied_migrations()], [1, 2, 3])
         # Verify successful login transparently re-hashes to Argon2id
         user, _ = upgraded.login("legacy@example.test", pw)
         self.assertEqual(user["id"], "legacy-1")

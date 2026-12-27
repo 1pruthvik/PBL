@@ -662,6 +662,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/state":
+            if not self._is_authorized():
+                self.send(401, {"error": "valid ModelGuard bearer key required"})
+                return
             with state_lock:
                 payload = {
                     **state,
@@ -787,7 +790,7 @@ class Handler(BaseHTTPRequestHandler):
         raw_body = self.rfile.read(length) if length else b""
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
 
-        if path in ("/api/model/upload", "/api/model/reset", "/api/predict", "/api/parity", "/gateway/predict"):
+        if path in ("/api/model/upload", "/api/model/reset", "/api/predict", "/api/parity", "/gateway/predict", "/api/run", "/api/reset"):
             if not self._is_authorized():
                 with state_lock:
                     protected_stats["unauthorized"] += 1
@@ -898,10 +901,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(422, {"error": f"text exceeds the {adapter.max_chars}-character limit."})
                     return
                 effective_minute = min(ACCOUNT_MINUTE_QUERY_LIMIT, RISK_THROTTLE_MINUTE_LIMIT) if user.get("risk_level") == "throttle" else ACCOUNT_MINUTE_QUERY_LIMIT
-                allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute)
+                allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute, origin_id=client, origin_daily_limit=ACCOUNT_DAILY_QUERY_LIMIT)
                 if not allowed:
-                    code = 429 if reason in ("daily_limit", "minute_limit") else 403
-                    detail = "Your rolling 24-hour demo limit is reached." if reason == "daily_limit" else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
+                    code = 429 if reason in ("daily_limit", "minute_limit", "origin_daily_limit") else 403
+                    detail = "Your rolling 24-hour demo limit is reached." if reason in ("daily_limit", "origin_daily_limit") else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
                     self.send(code, {"error": detail, "reason": reason, "queries_remaining": remaining})
                     return
                 use_quantizer = TEXT_QUANTIZER if (TEXT_QUANTIZER is not None and spec.post_processing == "softmax") else None
@@ -962,10 +965,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(422, {"error": str(exc)})
                 return
             effective_minute = min(ACCOUNT_MINUTE_QUERY_LIMIT, RISK_THROTTLE_MINUTE_LIMIT) if user.get("risk_level") == "throttle" else ACCOUNT_MINUTE_QUERY_LIMIT
-            allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute)
+            allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute, origin_id=client, origin_daily_limit=ACCOUNT_DAILY_QUERY_LIMIT)
             if not allowed:
-                code = 429 if reason in ("daily_limit", "minute_limit") else 403
-                detail = "Your rolling 24-hour demo limit is reached." if reason == "daily_limit" else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
+                code = 429 if reason in ("daily_limit", "minute_limit", "origin_daily_limit") else 403
+                detail = "Your rolling 24-hour demo limit is reached." if reason in ("daily_limit", "origin_daily_limit") else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
                 self.send(code, {"error": detail, "reason": reason, "queries_remaining": remaining})
                 return
             with account_monitor_lock:
@@ -1121,6 +1124,26 @@ class Handler(BaseHTTPRequestHandler):
                     _record_audit(request_id, client, 429, "gateway_throttled", detail="request limit exceeded")
                 self.send(429, {"error": "ModelGuard request limit reached; no upstream request was sent", "request_id": request_id, "policy_action": "throttled"}, extra_headers={**rate_headers, "X-ModelGuard-Request-ID": request_id, "X-ModelGuard-Policy": "throttled"})
                 return
+            monitor_result = {"alert": False, "score": 0.0, "reason": None}
+            query_features = data.get("features")
+            if state["policy"]["pattern_detect"] and isinstance(query_features, list) and query_features and all(
+                isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+                for value in query_features
+            ):
+                with state_lock:
+                    monitor_result = traffic_monitor.observe(
+                        client,
+                        [float(value) for value in query_features],
+                        rpm_ratio=(protected_rpm - remaining) / max(1, protected_rpm),
+                    )
+                    if monitor_result["alert"]:
+                        protected_stats["alerts"] += 1
+                if monitor_result["alert"] and state["policy"].get("block_flagged"):
+                    with state_lock:
+                        protected_stats["blocked"] += 1
+                        _record_audit(request_id, client, 429, "gateway_blocked_by_pattern_monitor", detail=monitor_result.get("reason"))
+                    self.send(429, {"error": "Gateway request blocked by query-pattern protection; no upstream request was sent", "request_id": request_id, "policy_action": "blocked_by_pattern_monitor"}, extra_headers={**rate_headers, "Retry-After": str(reset_after), "X-ModelGuard-Request-ID": request_id, "X-ModelGuard-Policy": "blocked-by-pattern-monitor"})
+                    return
             started = time.perf_counter()
             try:
                 status, response_headers, response_body, upstream_ms = _proxy_json_request(raw_body, internal_mock=UPSTREAM_IS_MOCK)
@@ -1140,8 +1163,13 @@ class Handler(BaseHTTPRequestHandler):
             with state_lock:
                 protected_stats["last_request"] = {"request_id": request_id, "latency_ms": latency, "upstream_latency_ms": round(upstream_ms, 3), "status_code": status, "policy_action": "pass_through", "model_id": active_model["model_id"]}
                 _record_audit(request_id, client, status, "gateway_output_defended" if response_headers.get("_quantizer_status") else ("gateway_pass_through" if 200 <= status < 300 else "upstream_status"), latency_ms=latency, detail=f"upstream_ms={upstream_ms:.3f}; output_defense={response_headers.get('_quantizer_status', 'disabled')}")
-            policy_name = "output-quantization" if response_headers.get("X-ModelGuard-Output-Defense") else "pass-through"
+            policy_name = (
+                "pass-through-flagged" if monitor_result["alert"]
+                else ("output-quantization" if response_headers.get("X-ModelGuard-Output-Defense") else "pass-through")
+            )
             headers = {**rate_headers, "X-ModelGuard-Request-ID": request_id, "X-ModelGuard-Policy": policy_name}
+            if monitor_result["alert"]:
+                headers["X-ModelGuard-Monitor-Score"] = str(monitor_result["score"])
             if response_headers.get("Retry-After"):
                 headers["Retry-After"] = response_headers["Retry-After"]
             if response_headers.get("X-ModelGuard-Output-Defense"):
@@ -1198,6 +1226,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/policy":
+            if not self._operator_actor():
+                return
             with state_lock:
                 for k in ("rate_limit", "pattern_detect", "confidence", "block_flagged"):
                     if k in data:
@@ -1216,6 +1246,40 @@ class Handler(BaseHTTPRequestHandler):
             rows = data.get("rows")
             rtol = data.get("rtol", 1e-5)
             atol = data.get("atol", 1e-5)
+            parity_rate_headers: dict[str, str] = {}
+            parity_monitor: dict = {"alert": False, "score": 0.0, "reason": None}
+            if isinstance(rows, list) and 0 < len(rows) <= 200:
+                for row in rows:
+                    allowed, remaining, reset_after = rate_check(client)
+                    parity_rate_headers = {
+                        "X-RateLimit-Limit": str(protected_rpm),
+                        "X-RateLimit-Remaining": str(remaining),
+                    }
+                    if not allowed:
+                        parity_rate_headers["Retry-After"] = str(reset_after)
+                        with state_lock:
+                            _record_audit(request_id, client, 429, "parity_throttled", detail="prediction budget exceeded")
+                        self.send(429, {"error": "Parity prediction budget reached; no further model outputs were produced", "request_id": request_id, "policy_action": "throttled"}, extra_headers=parity_rate_headers)
+                        return
+                    features = row.get("features") if isinstance(row, dict) else None
+                    if state["policy"]["pattern_detect"] and isinstance(features, list) and features and all(
+                        isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+                        for value in features
+                    ):
+                        with state_lock:
+                            parity_monitor = traffic_monitor.observe(
+                                client,
+                                [float(value) for value in features],
+                                rpm_ratio=(protected_rpm - remaining) / max(1, protected_rpm),
+                            )
+                            if parity_monitor["alert"]:
+                                protected_stats["alerts"] += 1
+                        if parity_monitor["alert"] and state["policy"].get("block_flagged"):
+                            with state_lock:
+                                protected_stats["blocked"] += 1
+                                _record_audit(request_id, client, 429, "parity_blocked_by_pattern_monitor", detail=parity_monitor.get("reason"))
+                            self.send(429, {"error": "Parity rows blocked by query-pattern protection; no model outputs were produced", "request_id": request_id, "policy_action": "blocked_by_pattern_monitor"}, extra_headers={**parity_rate_headers, "Retry-After": str(reset_after)})
+                            return
             try:
                 with state_lock:
                     model_ref = active_model
@@ -1237,7 +1301,11 @@ class Handler(BaseHTTPRequestHandler):
                         model_id=model_ref["model_id"],
                         detail=f"passed {report['passed_rows']}/{report['total_rows']}",
                     )
-                self.send(200, report)
+                report["monitor_alert"] = bool(parity_monitor.get("alert"))
+                report["monitor_score"] = parity_monitor.get("score", 0.0)
+                if parity_monitor.get("reason"):
+                    report["monitor_reason"] = parity_monitor["reason"]
+                self.send(200, report, extra_headers=parity_rate_headers)
             except ValueError as exc:
                 self.send(422, {"error": str(exc), "request_id": request_id})
             return
