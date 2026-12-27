@@ -35,7 +35,16 @@ class RenderDeploymentHardeningTests(unittest.TestCase):
             return exc.code
 
     def test_static_allowlist_blocks_sensitive_files_and_serves_portal(self):
-        for allowed in ("/", "/index.html", "/account.html", "/accounts.js", "/accounts.css"):
+        for allowed in (
+            "/",
+            "/index.html",
+            "/account.html",
+            "/accounts.js",
+            "/accounts.css",
+            "/docs/research_notes.md",
+            "/examples/stock_price_linear.json",
+            "/examples/stock_price_linear_parity.json",
+        ):
             self.assertEqual(self._status(allowed), 200, f"Expected 200 for {allowed}")
         for blocked in (
             "/server.py",

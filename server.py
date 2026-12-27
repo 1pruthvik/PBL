@@ -449,6 +449,10 @@ PUBLIC_STATIC_FILES = frozenset({
     "index.html",
     "account.html",
     "protection.html",
+    "ui-refresh.css",
+    "static-assets/gltf-assets/RobotExpressive.glb",
+    "static-assets/gltf-assets/RobotExpressive-README.md",
+    "static-assets/gltf-assets/ATTRIBUTION.md",
     "styles.css",
     "accounts.css",
     "app.js",
@@ -457,6 +461,9 @@ PUBLIC_STATIC_FILES = frozenset({
     "vendor/protection-scene.bundle.js",
     "docs/project-understanding.png",
     "docs/project-understanding.svg",
+    "docs/research_notes.md",
+    "examples/stock_price_linear.json",
+    "examples/stock_price_linear_parity.json",
 })
 
 
@@ -468,6 +475,7 @@ def _mime_for(path: Path) -> str:
         ".json": "application/json; charset=utf-8",
         ".svg": "image/svg+xml",
         ".png": "image/png",
+        ".glb": "model/gltf-binary",
         ".md": "text/markdown; charset=utf-8",
     }.get(path.suffix.lower(), "application/octet-stream")
 

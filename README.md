@@ -89,15 +89,15 @@ python export_model.py --demo-pytorch-stock
 
 ## Tests
 
+The full test suite includes offline exporter tests that need scikit-learn and PyTorch. These are development-only dependencies and are not installed by the web service's `requirements.txt`.
+
 ```bash
-# Runtime + core tests only (minimal requirements.txt)
-pip install -r requirements.txt
-
-# Full test suite including offline exporter tests (adds scikit-learn and torch)
-pip install -r requirements-dev.txt
-
+# Full local test suite
+python -m pip install --no-cache-dir -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
+
+For the website/runtime environment only, install `requirements.txt`. Install `requirements-dev.txt` only when running the complete local test suite or PyTorch/scikit-learn exporter examples.
 
 ## Security boundary & documentation
 

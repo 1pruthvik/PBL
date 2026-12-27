@@ -3,127 +3,122 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#efeee8">
-  <title>Protection Walkthrough — ModelGuard</title>
+  <meta name="theme-color" content="#07111f">
+  <title>Protection demo — ModelGuard</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="ui-refresh.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
-<body>
+<body class="protection-view">
   <div class="app-shell">
-    <aside class="sidebar" id="sidebar" aria-label="Lab navigation">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
       <a class="brand" href="/">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-4.8 11.8-11 14-6.2-2.2-11-7-11-14V7l11-4Z"/><path d="m11 16 3.3 3.2 6.7-7"/></svg>
-        </span>
-        <span>MODEL<span class="brand-accent">GUARD</span><small>RESEARCH BENCH / 01</small></span>
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-4.8 11.8-11 14-6.2-2.2-11-7-11-14V7l11-4Z"/><path d="m11 16 3.3 3.2 6.7-7"/></svg></span>
+        <span>MODEL<span class="brand-accent">GUARD</span><small>LOCAL MODEL LAB</small></span>
       </a>
-      <div class="side-caption">LAB MODULES <span>05</span></div>
+      <div class="side-caption">EXPLORE</div>
       <nav>
-        <a class="nav-item" href="/"><span aria-hidden="true">▦</span>System overview <b>01</b></a>
-        <a class="nav-item" href="/#model-management"><span aria-hidden="true">⇧</span>Model intake <b>02</b></a>
-        <a class="nav-item" href="/#parity-section"><span aria-hidden="true">≡</span>Parity &amp; audit <b>03</b></a>
-        <a class="nav-item" href="/#experiments"><span aria-hidden="true">⌁</span>Extraction study <b>04</b></a>
-        <a class="nav-item selected" href="protection.html"><span aria-hidden="true">⛨</span>Defense walkthrough <i class="new-dot"></i></a>
-        <a class="nav-item" href="docs/research_notes.md"><span aria-hidden="true">▤</span>Research notes <span class="arrow" aria-hidden="true">↗</span></a>
+        <a class="nav-item" href="/"><span aria-hidden="true">⌂</span>Home</a>
+        <a class="nav-item" href="account.html"><span aria-hidden="true">✦</span>Try a model</a>
+        <a class="nav-item selected" href="protection.html"><span aria-hidden="true">◈</span>Protection demo</a>
+        <a class="nav-item" href="/#model-management"><span aria-hidden="true">＋</span>Add your model</a>
+        <a class="nav-item" href="docs/research_notes.md"><span aria-hidden="true">↗</span>Research notes</a>
       </nav>
       <div class="sidebar-bottom">
-        <div class="environment">
-          <span class="env-icon" aria-hidden="true">✓</span>
-          <div><b>AUTHORIZED SANDBOX</b><p>Protected model remains local.</p></div>
-        </div>
-        <div class="user-profile">
-          <div class="user-avatar" aria-hidden="true">MG</div>
-          <div><b>LOCAL INSTANCE</b><small>Research mode / local-only</small></div>
-        </div>
+        <div class="environment"><span class="env-icon" aria-hidden="true">✓</span><div><b>LOCAL DEMO</b><p>Example traffic stays on this computer.</p></div></div>
       </div>
     </aside>
 
     <main class="main">
       <header class="topbar">
         <button class="mobile-menu" id="menu" type="button" aria-label="Toggle navigation menu" aria-expanded="false">☰</button>
-        <div class="breadcrumbs"><a href="/" style="color:inherit;text-decoration:none">LAB</a> <span>/</span> <b>DEFENSE WALKTHROUGH</b></div>
+        <div class="breadcrumbs"><a href="/">HOME</a><span>/</span><b>PROTECTION DEMO</b></div>
         <div class="header-right">
-          <span class="live-status" aria-live="polite"><i aria-hidden="true"></i><span id="api-status">Connecting to protected model</span></span>
-          <span class="scope-pill"><i aria-hidden="true"></i> LOCAL ONLY</span>
+          <span class="live-status" aria-live="polite"><i aria-hidden="true"></i><span id="api-status">Checking local model…</span></span>
+          <span class="scope-pill"><i aria-hidden="true"></i> ON THIS DEVICE</span>
         </div>
       </header>
 
       <div class="page protect-page">
-        <div class="protect-intro">
+        <section class="protect-intro">
           <div>
-            <div class="overline"><span class="eyebrow-index">03</span> REQUEST PATH / PASS-THROUGH PROTECTION</div>
-            <h1>Keep the model. Guard the doorway.</h1>
-            <p>Walk through the implemented <code>POST /api/predict</code> path—bearer auth, per-client rate cap, schema validation, and pass-through inference.</p>
+            <div class="overline"><span class="eyebrow-index">MODEL SAFETY</span> A SIMPLE, INTERACTIVE EXPLANATION</div>
+            <h1>See how a model gateway handles requests.</h1>
+            <p>Choose an everyday-use example or a repeated-query test. Watch requests pass through checks before the local model responds.</p>
           </div>
-          <a class="back-link" href="/">← BACK TO MODEL INTAKE</a>
-        </div>
+          <a class="back-link" href="account.html">TRY A MODEL <span aria-hidden="true">→</span></a>
+        </section>
 
-        <div class="stage-layout">
-          <section class="scene-card" aria-label="3D visualization of ModelGuard request path">
-            <canvas id="protection-scene" aria-describedby="non3d-request-path"></canvas>
+        <section class="demo-layout" aria-label="Interactive ModelGuard protection demo">
+          <div class="scene-card">
+            <canvas id="protection-scene" aria-label="Animated 3D illustration of a client, protection gate, and model"></canvas>
             <div class="webgl-fallback" id="webgl-fallback" hidden>
-              <h3>3D WebGL view unavailable</h3>
-              <p>WebGL is disabled or unsupported in this browser. Use the 5-step textual request path and guided test controls beside this panel—every API check and inference action works identically without 3D.</p>
-              <ul>
-                <li><strong>1. API Client:</strong> Sends JSON feature vector to <code>POST /api/predict</code>.</li>
-                <li><strong>2. Policy Gate:</strong> Checks optional bearer key (401), per-client RPM cap (429 + <code>Retry-After</code>), and finite feature schema (422).</li>
-                <li><strong>3. Active Model:</strong> Runs <code>modelguard.linear.v1</code> or CPU ONNX Runtime pass-through inference and returns the prediction unchanged.</li>
-              </ul>
+              <h3>The 3D view is unavailable</h3>
+              <p>The interactive request demo still works without 3D. Try either example from the panel.</p>
             </div>
             <div class="scene-topline">
-              <span class="scene-badge"><i></i> LIVE MODEL HANDOFF</span>
-              <div class="scene-actions">
-                <button id="toggle-motion" class="scene-motion-btn" type="button" aria-pressed="false">PAUSE 3D MOTION</button>
-                <span class="scene-badge" id="scene-mode">PASS-THROUGH ACTIVE</span>
-              </div>
+              <span class="scene-badge"><i></i><span>LOCAL REQUEST FLOW</span></span>
+              <button id="toggle-motion" class="scene-motion-btn" type="button" aria-pressed="false">Pause motion</button>
             </div>
-            <div class="scene-legend">
-              <span><i class="legend-dot legend-query"></i>Incoming request</span>
-              <span><i class="legend-dot legend-shield"></i>Auth / rate / schema gate</span>
-              <span><i class="legend-dot legend-safe"></i>Unchanged prediction</span>
+            <div class="scene-nodes" aria-hidden="true">
+              <span><i class="node-dot node-client"></i>Example client</span>
+              <span><i class="node-dot node-gate"></i>Protection checks</span>
+              <span><i class="node-dot node-model"></i>Local model</span>
             </div>
-          </section>
+            <div class="scene-caption" id="scene-mode" aria-live="polite">Ready for a demo</div>
+          </div>
 
-          <aside class="scene-side">
-            <section class="side-card">
-              <div class="card-eyebrow">GUIDED REQUEST</div>
-              <h3>Test the protected model</h3>
-              <p>Send real <code>POST /api/predict</code> requests against the active uploaded model or demo teacher.</p>
-              <button id="walkthrough" class="scene-run" type="button">↗ &nbsp; SEND PROTECTED PREDICTION</button>
-              <div class="pressure">
-                <label for="traffic-pressure">Requests to send <b id="pressure-value">1 request</b></label>
-                <input id="traffic-pressure" type="range" min="1" max="3" value="1">
-              </div>
+          <aside class="demo-panel">
+            <div class="panel-kicker">TRY A SAFE EXAMPLE</div>
+            <h2>Which request pattern?</h2>
+            <p class="panel-intro">These examples use made-up inputs and the local demo model.</p>
+
+            <div class="scenario-options" role="group" aria-label="Choose an example request pattern">
+              <button class="scenario-option is-selected" id="scenario-normal" type="button" aria-pressed="true">
+                <span class="scenario-icon scenario-icon-normal" aria-hidden="true">↗</span>
+                <span><strong>Everyday use</strong><small>A few varied example requests</small></span>
+                <span class="scenario-check" aria-hidden="true">✓</span>
+              </button>
+              <button class="scenario-option" id="scenario-patterned" type="button" aria-pressed="false">
+                <span class="scenario-icon scenario-icon-probe" aria-hidden="true">⌁</span>
+                <span><strong>Repeated-query test</strong><small>Repeated examples to exercise monitoring</small></span>
+                <span class="scenario-check" aria-hidden="true">✓</span>
+              </button>
+            </div>
+
+            <button id="walkthrough" class="scene-run" type="button">Run this example <span aria-hidden="true">→</span></button>
+            <div class="demo-progress" id="demo-progress" aria-live="polite">No requests sent yet.</div>
+
+            <section class="demo-result" aria-live="polite">
+              <div class="result-mark" id="risk-meter" aria-hidden="true">◈</div>
+              <div><span class="panel-kicker">WHAT HAPPENED</span><strong id="risk-label">Ready when you are</strong><p id="risk-detail">Choose an example and run it.</p></div>
             </section>
 
-            <section class="side-card" id="non3d-request-path">
-              <div class="card-eyebrow">TEXTUAL REQUEST PATH (NON-3D EQUIVALENT)</div>
-              <h3>Implemented 5-step gate</h3>
-              <div class="steps" role="list">
-                <div class="step" data-step="0" role="listitem"><span class="step-num">1</span><div><b>Client submits features</b><small>JSON sent to <code>POST /api/predict</code> in declared feature order.</small></div></div>
-                <div class="step" data-step="1" role="listitem"><span class="step-num">2</span><div><b>Bearer key verified</b><small>If <code>MODELGUARD_API_KEY</code> is set, rejects invalid keys with HTTP 401.</small></div></div>
-                <div class="step" data-step="2" role="listitem"><span class="step-num">3</span><div><b>Per-client rate check</b><small>Excess requests return HTTP 429 + <code>Retry-After</code> without fake predictions.</small></div></div>
-                <div class="step" data-step="3" role="listitem"><span class="step-num">4</span><div><b>Schema &amp; finite check</b><small>Validates exact feature length and finite numbers (HTTP 422 on error).</small></div></div>
-                <div class="step" data-step="4" role="listitem"><span class="step-num">5</span><div><b>Pass-through inference</b><small>Linear JSON or CPU ONNX Runtime returns the original prediction unchanged.</small></div></div>
-              </div>
-            </section>
-
-            <section class="side-card">
-              <div class="card-eyebrow">ACTIVE DEPLOYMENT</div>
-              <h3 id="active-model-title">Loading model…</h3>
-              <div class="risk-box" aria-live="polite">
-                <span class="risk-meter" id="risk-meter" aria-hidden="true">◈</span>
-                <div><b id="risk-label">Protection ready</b><small id="risk-detail">Waiting for a request</small></div>
-              </div>
-              <p class="protection-footnote" id="policy-summary">Loading current policy.</p>
-            </section>
+            <div class="model-status-card">
+              <span class="panel-kicker">MODEL IN USE</span>
+              <strong id="active-model-title">Loading local model…</strong>
+              <p id="policy-summary">Checking the local protection settings.</p>
+            </div>
           </aside>
-        </div>
+        </section>
 
-        <div class="process-note">
-          <b>Preserve intended behavior &amp; honest limits:</b> successful prediction responses pass through unchanged. Throttled (429), unauthorized (401), and invalid (422) requests are rejected explicitly without substituting fake predictions. This local development wrapper has no TLS, distributed rate-limit store, or identity provider, and does not claim to prevent all model extraction.
-        </div>
+        <section class="how-it-works" id="non3d-request-path">
+          <div class="section-heading">
+            <div><div class="panel-kicker">IN PLAIN ENGLISH</div><h2>What happens to a request?</h2></div>
+            <p>A warning is a risk signal about request patterns—not proof that a person is genuine or malicious.</p>
+          </div>
+          <div class="plain-steps" role="list">
+            <article class="plain-step" data-step="0" role="listitem"><span>01</span><div><h3>Request arrives</h3><p>The example client sends a small test input.</p></div></article>
+            <article class="plain-step" data-step="1" role="listitem"><span>02</span><div><h3>Checks run</h3><p>Access, request limits, and input format are checked.</p></div></article>
+            <article class="plain-step" data-step="2" role="listitem"><span>03</span><div><h3>Model responds</h3><p>If allowed, the local model returns its result.</p></div></article>
+          </div>
+          <details class="technical-details">
+            <summary>Show technical details</summary>
+            <p>The protected API path checks the optional bearer key, applies a per-client request limit, validates the input schema, and then performs pass-through inference. Rejections return an error instead of a fabricated prediction.</p>
+            <p>This local prototype uses in-memory rate windows. Monitoring can miss slow or diverse extraction patterns and can produce false alarms. It does not identify people or guarantee that model extraction is impossible.</p>
+          </details>
+        </section>
       </div>
     </main>
   </div>
