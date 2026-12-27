@@ -3,39 +3,41 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f4f2">
-  <title>ModelGuard · Demo account portal</title>
+  <meta name="theme-color" content="#f6f6f4">
+  <title>ModelGuard · Try AI Models</title>
   <link rel="stylesheet" href="accounts.css">
   <script src="accounts.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/"><span class="brand-mark">MG</span><span>ModelGuard <small>RESEARCH DEMO</small></span></a>
-    <nav><a href="/">Security workspace</a><a class="active" href="account.html">User portal</a></nav>
+    <a class="brand" href="/account.html"><span class="brand-mark">MG</span><span>ModelGuard</span></a>
+    <nav>
+      <a class="active" href="account.html">Try models</a>
+      <a href="/">How protection works</a>
+    </nav>
   </header>
+
   <main class="wrap">
     <section class="intro">
-      <p class="eyebrow">ACCOUNT-BASED MODEL ACCESS · PROTOTYPE</p>
-      <h1>Try a demo model</h1>
-      <p>Create a local demo account, sign in, and try the sample models. Each account has request limits and basic activity monitoring.</p>
-      <div class="notice"><strong>Research demo, not a real identity check.</strong> Email addresses are not verified. The demo models are not professional advice. A review alert can be mistaken, so this prototype uses a temporary review hold instead of an automatic permanent ban.</div>
+      <h1>Try an AI model safely</h1>
+      <p>Sign in, pick a model, type your input, and get a clear answer. Behind the scenes, we watch for unusual copying patterns so the models stay fair for everyone.</p>
     </section>
 
     <section id="auth-panel" class="card auth-card">
       <div class="auth-grid">
         <form id="register-form" class="form-panel">
-          <p class="eyebrow">NEW HERE?</p><h2>Create an account</h2>
-          <label>Name<input name="name" autocomplete="name" minlength="2" maxlength="80" required></label>
-          <label>Email<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
-          <label>Password <span class="hint">10 characters minimum</span><input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required></label>
-          <button class="button" type="submit">Create demo account</button>
+          <h2>Create an account</h2>
+          <label>Your name<input name="name" autocomplete="name" minlength="2" maxlength="80" placeholder="e.g. Alex" required></label>
+          <label>Email<input name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required></label>
+          <label>Password <span class="hint">(at least 10 characters)</span><input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required></label>
+          <button class="button" type="submit">Create account</button>
         </form>
         <form id="login-form" class="form-panel">
-          <p class="eyebrow">WELCOME BACK</p><h2>Sign in</h2>
-          <label>Email<input name="email" type="email" autocomplete="email" required></label>
+          <h2>Sign in</h2>
+          <label>Email<input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
           <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
           <button class="button secondary" type="submit">Sign in</button>
-          <p class="hint">This local prototype does not send email or offer password reset.</p>
+          <p class="hint">Local demo account — no emails are sent.</p>
         </form>
       </div>
       <p id="auth-message" class="message" role="status" aria-live="polite"></p>
@@ -43,40 +45,79 @@
 
     <section id="portal-panel" hidden>
       <div class="dashboard-head">
-        <div><p class="eyebrow">SIGNED IN</p><h2 id="welcome-name">Your account</h2><p id="account-state" class="subtle"></p></div>
+        <div>
+          <h2 id="welcome-name">Welcome</h2>
+          <p id="account-state" class="subtle"></p>
+        </div>
         <button id="logout-button" class="button ghost" type="button">Sign out</button>
       </div>
+
       <div class="columns">
         <section class="card model-card">
-          <p class="eyebrow">MODEL CATALOG</p><h2>Choose a demo</h2>
-          <label>Available model<select id="model-select"></select></label>
-          <p id="model-description" class="subtle"></p>
+          <h2>Pick a model</h2>
+          <label>Choose what you want to try
+            <select id="model-select" aria-describedby="model-description"></select>
+          </label>
+          <p id="model-description" class="model-desc">Loading models…</p>
+          <div id="model-meta" class="model-simple-meta" hidden></div>
+
           <form id="predict-form">
             <div id="feature-fields" class="feature-grid"></div>
-            <button id="predict-button" class="button" type="submit">Run prediction</button>
+            <button id="predict-button" class="button" type="submit">Get answer</button>
           </form>
+
+          <div id="prediction-visual" class="answer-card" hidden></div>
           <div id="prediction-result" class="result" hidden></div>
           <p id="predict-message" class="message" role="status" aria-live="polite"></p>
         </section>
+
         <aside class="card usage-card">
-          <p class="eyebrow">FAIR-USE LIMITS</p><h2>Usage &amp; review</h2>
-          <div class="quota"><strong id="remaining-count">—</strong><span>requests left in the last 24 hours</span></div>
-          <p>Prototype caps: <b>40 requests per rolling day</b> and <b>12 per minute</b> per account (server settings can change these).</p>
-          <p id="review-status" class="status-box">Your activity is not proof of identity or misuse. Alerts are only signals for review.</p>
-          <h3>Recent account events</h3><ul id="event-list" class="event-list"></ul>
+          <h2>Your account</h2>
+          <div class="quota">
+            <strong id="remaining-count">—</strong>
+            <span>tries left today</span>
+          </div>
+          <p id="quota-summary" class="subtle"></p>
+          <p id="review-status" class="status-box">Your account is active and ready to use.</p>
+
+          <details id="appeal-details" class="side-details">
+            <summary>Need a review?</summary>
+            <p class="subtle">If your account was paused by mistake, send a short note and we will take a look.</p>
+            <form id="appeal-form">
+              <textarea id="appeal-message" name="message" rows="3" minlength="10" maxlength="1000" placeholder="Tell us what you were trying to do…" required></textarea>
+              <button id="appeal-submit" class="button secondary" type="submit">Send note</button>
+            </form>
+            <p id="appeal-feedback" class="message" role="status" aria-live="polite"></p>
+            <ul id="appeal-list" class="event-list"></ul>
+          </details>
+
+          <details class="side-details">
+            <summary>Recent activity</summary>
+            <ul id="event-list" class="event-list"></ul>
+          </details>
         </aside>
       </div>
+
       <section class="card operator-card">
         <details>
-          <summary>Operator review tools (server key required)</summary>
-          <p class="subtle">Set <code>MODELGUARD_ADMIN_KEY</code> on the server. Only authorized operators should use this section. Restoring an account clears its active sessions and the in-memory query window; the user signs in again.</p>
-          <div class="operator-controls"><label>Operator key<input id="admin-key" type="password" autocomplete="off"></label><button id="load-review" class="button secondary" type="button">Load accounts</button></div>
+          <summary>Owner controls</summary>
+          <p class="subtle">Only for the person managing this website. Restore, pause, or review accounts and messages.</p>
+          <div class="operator-controls">
+            <label>Owner password (if needed)<input id="admin-key" type="password" autocomplete="off"></label>
+            <button id="load-review" class="button secondary" type="button">Load list</button>
+          </div>
           <div id="admin-message" class="message" role="status"></div>
+          <h3>Accounts</h3>
           <div id="admin-list" class="admin-list"></div>
+          <h3>Review requests</h3>
+          <div id="admin-appeals" class="admin-list"></div>
+          <h3>Action history</h3>
+          <ul id="admin-audit" class="event-list"></ul>
         </details>
       </section>
     </section>
-    <footer>ModelGuard research prototype · Account data is stored locally in SQLite · Do not use as a public production service</footer>
+
+    <footer>ModelGuard · Local demo · Answers are automatic and may be wrong · We do not save what you type</footer>
   </main>
 </body>
 </html>

@@ -34,7 +34,10 @@ from modelguard_models import (
     validate_onnx_model,
 )
 from modelguard_monitor import FEATURES, ProtectedTrafficMonitor, ResearchSandbox, prob
+from modelguard_model_registry import MODEL_REGISTRY
 from modelguard_output_defense import OrderedProbabilityQuantizer, ProbabilityVectorError
+from modelguard_text_monitor import TextTrafficMonitor
+from modelguard_text_adapter import TextOnnxClassifierAdapter
 
 ROOT = Path(__file__).resolve().parent
 INSTANCE_DIR = ROOT / "instance"
@@ -66,6 +69,24 @@ def _parse_bool_env(name: str, default: bool = False) -> bool:
     raise ValueError(f"{name} must be a boolean (true/false/1/0)")
 
 
+def _parse_float_env(name: str, default: float, low: float, high: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number between {low} and {high}") from exc
+    if not math.isfinite(value) or not (low <= value <= high):
+        raise ValueError(f"{name} must be finite and between {low} and {high}")
+    return value
+
+
+IS_PRODUCTION = (
+    os.environ.get("MODELGUARD_ENV", "").strip().lower() == "production"
+    or _parse_bool_env("MODELGUARD_PRODUCTION", False)
+)
+TRUST_PROXY = _parse_bool_env("MODELGUARD_TRUST_PROXY", False)
 MODEL_MAX_BYTES = _parse_int_env("MODELGUARD_MAX_MODEL_BYTES", 5_000_000, 10_000, 20_000_000)
 LINEAR_MAX_BYTES = min(1_000_000, MODEL_MAX_BYTES)
 MAX_FEATURES = _parse_int_env("MODELGUARD_MAX_FEATURES", 128, 1, 1024)
@@ -75,7 +96,28 @@ API_KEY = os.environ.get("MODELGUARD_API_KEY", "")
 ACCOUNT_ADMIN_KEY = os.environ.get("MODELGUARD_ADMIN_KEY", "")
 ACCOUNT_DAILY_QUERY_LIMIT = _parse_int_env("MODELGUARD_ACCOUNT_DAILY_QUERIES", 40, 1, 10000)
 ACCOUNT_MINUTE_QUERY_LIMIT = _parse_int_env("MODELGUARD_ACCOUNT_MINUTE_QUERIES", 12, 1, 600)
-ACCOUNT_COOKIE_SECURE = _parse_bool_env("MODELGUARD_COOKIE_SECURE", False)
+ACCOUNT_COOKIE_SECURE = _parse_bool_env("MODELGUARD_COOKIE_SECURE", IS_PRODUCTION)
+DB_PATH_RAW = os.environ.get("MODELGUARD_DB_PATH", "").strip()
+ACCOUNT_DB_PATH = Path(DB_PATH_RAW).expanduser() if DB_PATH_RAW else (INSTANCE_DIR / "accounts.sqlite3")
+_default_model_store = r"D:\modelguard-models" if os.name == "nt" else "/var/data/modelguard-models"
+MODEL_STORE_PATH = Path(os.environ.get("MODELGUARD_MODEL_STORE", "").strip() or _default_model_store).expanduser()
+if IS_PRODUCTION:
+    if not ACCOUNT_COOKIE_SECURE:
+        raise ValueError("MODELGUARD_COOKIE_SECURE must be true in production (MODELGUARD_ENV=production)")
+    if not API_KEY:
+        raise ValueError("MODELGUARD_API_KEY must be set in production (MODELGUARD_ENV=production)")
+    if not ACCOUNT_ADMIN_KEY:
+        raise ValueError("MODELGUARD_ADMIN_KEY must be set in production (MODELGUARD_ENV=production)")
+    if LOG_FEATURES:
+        raise ValueError("MODELGUARD_LOG_FEATURES must be false in production")
+RISK_WARN_SCORE = _parse_float_env("MODELGUARD_RISK_WARN_SCORE", 0.35, 0.0, 2.0)
+RISK_THROTTLE_SCORE = _parse_float_env("MODELGUARD_RISK_THROTTLE_SCORE", 0.50, 0.0, 2.0)
+RISK_REVIEW_SCORE = _parse_float_env("MODELGUARD_RISK_REVIEW_SCORE", 0.65, 0.0, 2.0)
+RISK_THROTTLE_MINUTE_LIMIT = _parse_int_env("MODELGUARD_RISK_THROTTLE_MINUTE_LIMIT", 4, 1, 600)
+TEXT_WARN_SCORE = _parse_float_env("MODELGUARD_TEXT_WARN_SCORE", 0.32, 0.0, 2.0)
+TEXT_THROTTLE_SCORE = _parse_float_env("MODELGUARD_TEXT_THROTTLE_SCORE", 0.351, 0.0, 2.0)
+TEXT_REVIEW_SCORE = _parse_float_env("MODELGUARD_TEXT_REVIEW_SCORE", 0.431, 0.0, 2.0)
+TEXT_CROSS_ACCOUNT = _parse_bool_env("MODELGUARD_TEXT_CROSS_ACCOUNT", False)
 SERVER_PORT = _parse_int_env("PORT", 8000, 1, 65535)
 GATEWAY_MAX_REQUEST_BYTES = _parse_int_env("MODELGUARD_MAX_REQUEST_BYTES", 5_000_000, 10_000, 20_000_000)
 GATEWAY_MAX_RESPONSE_BYTES = _parse_int_env("MODELGUARD_MAX_RESPONSE_BYTES", 20_000_000, 10_000, 50_000_000)
@@ -193,12 +235,48 @@ if MODEL_FILE.exists():
         startup_warning = f"Persisted model could not be reloaded ({exc}); reverted to demo teacher."
 
 ACCOUNT_STORE = AccountStore(
-    INSTANCE_DIR / "accounts.sqlite3",
+    ACCOUNT_DB_PATH,
     daily_limit=ACCOUNT_DAILY_QUERY_LIMIT,
     minute_limit=ACCOUNT_MINUTE_QUERY_LIMIT,
 )
+TEXT_MODEL_ID = "distilbert-sst2-sentiment"
+TEXT_ADAPTERS: dict[str, TextOnnxClassifierAdapter] = {
+    mid: TextOnnxClassifierAdapter.from_spec(MODEL_STORE_PATH, spec)
+    for mid, spec in MODEL_REGISTRY.items()
+}
+TEXT_ADAPTER = TEXT_ADAPTERS[TEXT_MODEL_ID]
+TEXT_QUANTIZER = (
+    OrderedProbabilityQuantizer(GATEWAY_QUANTIZATION_EPSILON, GATEWAY_QUANTIZER_MAX_CENTROIDS)
+    if GATEWAY_PROBABILITY_FIELD
+    else None
+)
+try:
+    _existing_model_ids = {m["id"] for m in ACCOUNT_STORE.list_models(include_disabled=True)}
+    for _mid, _spec in MODEL_REGISTRY.items():
+        if TEXT_ADAPTERS[_mid].is_available and _mid not in _existing_model_ids:
+            ACCOUNT_STORE.register_model(
+                model_id=_mid,
+                name=_spec.name,
+                task=_spec.task,
+                description=_spec.description,
+                feature_names=["text"],
+                examples=[_spec.example_text],
+                revision=_spec.revision,
+                license_name=_spec.license,
+                storage_ref=f"env://MODELGUARD_MODEL_STORE/{_spec.subdir}",
+                is_public_demo=True,
+                actor_label="system_startup",
+            )
+except Exception:
+    pass
 account_traffic_monitor = ProtectedTrafficMonitor()
 account_monitor_lock = threading.Lock()
+text_traffic_monitor = TextTrafficMonitor(
+    warn_score=TEXT_WARN_SCORE,
+    throttle_score=TEXT_THROTTLE_SCORE,
+    review_score=TEXT_REVIEW_SCORE,
+    enable_cross_account_signal=TEXT_CROSS_ACCOUNT,
+)
 account_auth_windows: dict[str, list[float]] = {}
 account_auth_lock = threading.Lock()
 account_demo_formula, account_demo_formula_session = _validate_model_with_session(
@@ -367,6 +445,28 @@ def _infer_with_active(x: object, model: dict, session: object) -> dict:
     }
 
 
+PUBLIC_STATIC_FILES = frozenset({
+    "index.html",
+    "account.html",
+    "protection.html",
+    "ui-refresh.css",
+    "static-assets/gltf-assets/RobotExpressive.glb",
+    "static-assets/gltf-assets/RobotExpressive-README.md",
+    "static-assets/gltf-assets/ATTRIBUTION.md",
+    "styles.css",
+    "accounts.css",
+    "app.js",
+    "accounts.js",
+    "protection-scene.js",
+    "vendor/protection-scene.bundle.js",
+    "docs/project-understanding.png",
+    "docs/project-understanding.svg",
+    "docs/research_notes.md",
+    "examples/stock_price_linear.json",
+    "examples/stock_price_linear_parity.json",
+})
+
+
 def _mime_for(path: Path) -> str:
     return {
         ".html": "text/html; charset=utf-8",
@@ -375,6 +475,7 @@ def _mime_for(path: Path) -> str:
         ".json": "application/json; charset=utf-8",
         ".svg": "image/svg+xml",
         ".png": "image/png",
+        ".glb": "model/gltf-binary",
         ".md": "text/markdown; charset=utf-8",
     }.get(path.suffix.lower(), "application/octet-stream")
 
@@ -395,6 +496,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
         self.end_headers()
         self.wfile.write(b)
+
+    def _client_ip(self) -> str:
+        if TRUST_PROXY:
+            fwd = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            if fwd:
+                return fwd
+        return self.client_address[0] if self.client_address else "local-client"
 
     def _is_authorized(self) -> bool:
         if not API_KEY:
@@ -448,29 +556,61 @@ class Handler(BaseHTTPRequestHandler):
             cookie += "; Secure"
         return cookie
 
-    def _admin_authorized(self) -> bool:
-        if not ACCOUNT_ADMIN_KEY:
-            self.send(503, {"error": "operator review is disabled; set MODELGUARD_ADMIN_KEY on the server"})
-            return False
+    def _operator_actor(self, *, allow_model_owner: bool = False) -> tuple[str | None, str, str] | None:
+        """Return (actor_id, actor_label, actor_role) if authorized, else send error and return None."""
         supplied = self.headers.get("Authorization", "")
         token = supplied[7:] if supplied.startswith("Bearer ") else ""
-        if not token or not hmac.compare_digest(token, ACCOUNT_ADMIN_KEY):
-            self.send(401, {"error": "valid operator key required"})
-            return False
-        return True
+        if token and ACCOUNT_ADMIN_KEY and hmac.compare_digest(token, ACCOUNT_ADMIN_KEY):
+            return (None, "admin_key_operator", "admin")
+
+        user = self._account_user()
+        if user:
+            if not self._account_origin_ok():
+                self.send(403, {"error": "cross-site operator request rejected"})
+                return None
+            allowed_roles = ("admin", "model_owner") if allow_model_owner else ("admin",)
+            if user["status"] == "active" and user.get("role") in allowed_roles:
+                return (user["id"], f"{user['email']} ({user['role']})", user["role"])
+            self.send(403, {"error": "operator role required"})
+            return None
+
+        if not ACCOUNT_ADMIN_KEY:
+            self.send(503, {"error": "operator review is disabled; set MODELGUARD_ADMIN_KEY or sign in as an admin"})
+            return None
+        self.send(401, {"error": "valid operator key or admin session required"})
+        return None
+
+    def _admin_authorized(self) -> bool:
+        return self._operator_actor(allow_model_owner=False) is not None
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path == "/api/account/models":
-            self.send(200, {"models": [
-                {"id": "student-outcome-demo", "name": "Student Outcome Demo", "task": "classification",
-                 "description": "A small synthetic teaching example; not a real student assessment tool.",
-                 "feature_names": FEATURES, "examples": [0.68, 0.54, 0.48, 0.55], "minimum": 0, "maximum": 1},
-                {"id": "illustrative-price-formula", "name": "Sample Price Formula", "task": "regression",
-                 "description": "An illustrative arithmetic example only; it is not trained market data or financial advice.",
-                 "feature_names": account_demo_formula["feature_names"], "examples": account_demo_formula["example_input"],
-                 "minimum": None, "maximum": None},
-            ], "note": "Demo catalog only. Owner-uploaded private models are not exposed in this user portal."})
+            user = self._account_user()
+            models = ACCOUNT_STORE.list_models(account_id=user["id"] if user else None)
+            enriched = []
+            for m in models:
+                spec = MODEL_REGISTRY.get(m["id"])
+                if spec is not None:
+                    meta = spec.public_metadata(available=TEXT_ADAPTERS[m["id"]].is_available)
+                    enriched.append({**m, **meta})
+                else:
+                    enriched.append({
+                        **m,
+                        "runtime": "builtin_demo",
+                        "available": True,
+                        "privacy_note": "Numeric demo inputs are not stored in SQLite.",
+                        "limitation_note": "Synthetic teaching example only; not real-world validated.",
+                    })
+            self.send(200, {
+                "models": enriched,
+                "limits": {
+                    "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
+                    "minute_limit": ACCOUNT_MINUTE_QUERY_LIMIT,
+                    "throttle_minute_limit": RISK_THROTTLE_MINUTE_LIMIT,
+                },
+                "note": "Catalog backed by local SQLite. Owner-uploaded private models are not exposed in this demo portal.",
+            })
             return
 
         if path == "/api/account/me":
@@ -489,10 +629,36 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"events": ACCOUNT_STORE.events(user["id"])})
             return
 
+        if path == "/api/account/appeals":
+            user = self._account_user()
+            if not user:
+                self.send(401, {"error": "Sign in to view your review requests."})
+                return
+            self.send(200, {"appeals": ACCOUNT_STORE.list_appeals(account_id=user["id"])})
+            return
+
         if path == "/api/admin/accounts":
-            if not self._admin_authorized():
+            if not self._operator_actor():
                 return
             self.send(200, {"accounts": ACCOUNT_STORE.admin_accounts()})
+            return
+
+        if path == "/api/admin/audit":
+            if not self._operator_actor():
+                return
+            self.send(200, {"events": ACCOUNT_STORE.operator_audit()})
+            return
+
+        if path == "/api/admin/appeals":
+            if not self._operator_actor():
+                return
+            self.send(200, {"appeals": ACCOUNT_STORE.list_appeals()})
+            return
+
+        if path == "/api/admin/models":
+            if not self._operator_actor(allow_model_owner=True):
+                return
+            self.send(200, {"models": ACCOUNT_STORE.list_models(include_disabled=True)})
             return
 
         if path == "/api/state":
@@ -577,15 +743,18 @@ class Handler(BaseHTTPRequestHandler):
                     "scope": "local-owned-model",
                     "onnx_available": ONNX_AVAILABLE,
                     "onnxruntime_version": ORT_VERSION,
+                    "text_model_available": TEXT_ADAPTER.is_available,
+                    "text_models_available": {mid: ad.is_available for mid, ad in TEXT_ADAPTERS.items()},
                 },
             )
             return
 
-        target = (ROOT / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
-        if ROOT not in target.parents and target != ROOT:
-            self.send(403, {"error": "forbidden"})
+        rel = "index.html" if path == "/" else path.lstrip("/")
+        if rel not in PUBLIC_STATIC_FILES:
+            self.send(404, {"error": "not found"})
             return
-        if not target.exists() or not target.is_file():
+        target = (ROOT / rel).resolve()
+        if ROOT not in target.parents or not target.exists() or not target.is_file():
             self.send(404, {"error": "not found"})
             return
         self.send(200, target.read_bytes(), _mime_for(target))
@@ -593,7 +762,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         global active_model, active_session
         path = urlparse(self.path).path
-        client = self.client_address[0] if self.client_address else "local-client"
+        client = self._client_ip()
         if path.startswith("/api/account/") and not self._account_origin_ok():
             self.send(403, {"error": "cross-site account request rejected"})
             return
@@ -606,7 +775,11 @@ class Handler(BaseHTTPRequestHandler):
         if length < 0:
             self.send(400, {"error": "invalid Content-Length header"})
             return
-        body_limit = 65_536 if path.startswith("/api/account/") or path == "/api/admin/account-status" else (GATEWAY_MAX_REQUEST_BYTES if path == "/gateway/predict" else MODEL_MAX_BYTES)
+        body_limit = (
+            65_536
+            if (path.startswith("/api/account/") or path.startswith("/api/admin/"))
+            else (GATEWAY_MAX_REQUEST_BYTES if path == "/gateway/predict" else MODEL_MAX_BYTES)
+        )
         if length > body_limit:
             self.send(413, {"error": f"Request payload exceeds the {body_limit:,} byte limit"})
             return
@@ -656,7 +829,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(400, {"error": "invalid JSON"})
             return
 
-        if path in ("/api/account/register", "/api/account/login", "/api/account/logout", "/api/account/predict", "/api/admin/account-status") and not isinstance(data, dict):
+        if path in ("/api/account/register", "/api/account/login", "/api/account/logout", "/api/account/predict", "/api/account/appeal", "/api/admin/account-status", "/api/admin/account-role", "/api/admin/model-access", "/api/admin/appeals/resolve") and not isinstance(data, dict):
             self.send(422, {"error": "request body must be a JSON object"})
             return
 
@@ -681,6 +854,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"ok": True}, extra_headers={"Set-Cookie": self._session_cookie("", 0)})
             return
 
+        if path == "/api/account/appeal":
+            user = self._account_user()
+            if not user:
+                self.send(401, {"error": "Sign in to submit a review request."})
+                return
+            try:
+                appeal = ACCOUNT_STORE.create_appeal(user["id"], data.get("message"))
+            except ValueError as exc:
+                self.send(422, {"error": str(exc)})
+                return
+            self.send(201, {"appeal": appeal})
+            return
+
         if path == "/api/account/predict":
             user = self._account_user()
             if not user:
@@ -691,10 +877,80 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(403, {"error": message, "account_status": user["status"], "review_reason": user.get("review_reason")})
                 return
             model_id = data.get("model_id")
-            features_in = data.get("features")
-            if model_id not in ("student-outcome-demo", "illustrative-price-formula"):
+            if not isinstance(model_id, str) or model_id not in ("student-outcome-demo", "illustrative-price-formula", *TEXT_ADAPTERS.keys()):
                 self.send(422, {"error": "Choose a model from the demo catalog."})
                 return
+            if not ACCOUNT_STORE.can_access_model(user["id"], model_id):
+                self.send(403, {"error": "Your account does not have access to this model."})
+                return
+
+            if model_id in TEXT_ADAPTERS:
+                adapter = TEXT_ADAPTERS[model_id]
+                spec = MODEL_REGISTRY[model_id]
+                if not adapter.is_available:
+                    self.send(503, {"error": f"Model weights for '{model_id}' are not installed in MODELGUARD_MODEL_STORE."})
+                    return
+                text_in = data.get("text")
+                if not isinstance(text_in, str) or not text_in.strip():
+                    self.send(422, {"error": "Enter a non-empty text string."})
+                    return
+                if len(text_in.strip()) > adapter.max_chars:
+                    self.send(422, {"error": f"text exceeds the {adapter.max_chars}-character limit."})
+                    return
+                effective_minute = min(ACCOUNT_MINUTE_QUERY_LIMIT, RISK_THROTTLE_MINUTE_LIMIT) if user.get("risk_level") == "throttle" else ACCOUNT_MINUTE_QUERY_LIMIT
+                allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute)
+                if not allowed:
+                    code = 429 if reason in ("daily_limit", "minute_limit") else 403
+                    detail = "Your rolling 24-hour demo limit is reached." if reason == "daily_limit" else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
+                    self.send(code, {"error": detail, "reason": reason, "queries_remaining": remaining})
+                    return
+                use_quantizer = TEXT_QUANTIZER if (TEXT_QUANTIZER is not None and spec.post_processing == "softmax") else None
+                try:
+                    result = adapter.predict(text_in, quantizer=use_quantizer)
+                except ValueError as exc:
+                    self.send(422, {"error": str(exc)})
+                    return
+                except Exception:
+                    self.send(502, {"error": "Text model inference failed on the backend."})
+                    return
+                obs_label = result.get("label") or (
+                    result["active_labels"][0]["label"] if result.get("active_labels") else None
+                )
+                pace_ratio = min(1.0, (ACCOUNT_DAILY_QUERY_LIMIT - remaining) / max(1, ACCOUNT_DAILY_QUERY_LIMIT))
+                mon = text_traffic_monitor.observe(
+                    user["id"],
+                    text_in,
+                    predicted_label=obs_label,
+                    pace_ratio=pace_ratio,
+                )
+                risk_level = mon["risk_level"]
+                risk_reason = mon["reason"]
+                if risk_level == "review":
+                    ACCOUNT_STORE.record_risk_signal(user["id"], "review", mon["score"], risk_reason or "Elevated text query pattern")
+                    text_traffic_monitor.forget(user["id"])
+                    self.send(403, {
+                        "error": "Repeated or highly similar text queries triggered a temporary review hold. This can be a false alarm; you can submit a review request below or ask an operator to restore access.",
+                        "account_status": "review",
+                        "review_reason": risk_reason,
+                        "monitor_score": mon["score"],
+                    })
+                    return
+                if risk_level in ("warn", "throttle"):
+                    ACCOUNT_STORE.record_risk_signal(user["id"], risk_level, mon["score"], risk_reason or "Text query pattern alert")
+                extra = {"X-ModelGuard-Output-Defense": "ordered-quantization"} if use_quantizer is not None else None
+                self.send(200, {
+                    "model_id": model_id,
+                    "model_name": spec.name,
+                    "prediction": result,
+                    "queries_remaining": remaining,
+                    "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
+                    "risk_level": risk_level,
+                    "risk_note": risk_reason,
+                    "monitoring_note": "Privacy-preserving text monitor active (ephemeral digests/shingles only; raw input text is not stored). Alerts are risk signals, not proof of extraction.",
+                }, extra_headers=extra)
+                return
+
+            features_in = data.get("features")
             if not isinstance(features_in, list) or len(features_in) > MAX_FEATURES or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in features_in):
                 self.send(422, {"error": "Enter a list of finite numeric feature values."})
                 return
@@ -705,7 +961,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.send(422, {"error": str(exc)})
                 return
-            allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id)
+            effective_minute = min(ACCOUNT_MINUTE_QUERY_LIMIT, RISK_THROTTLE_MINUTE_LIMIT) if user.get("risk_level") == "throttle" else ACCOUNT_MINUTE_QUERY_LIMIT
+            allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute)
             if not allowed:
                 code = 429 if reason in ("daily_limit", "minute_limit") else 403
                 detail = "Your rolling 24-hour demo limit is reached." if reason == "daily_limit" else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
@@ -713,25 +970,42 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with account_monitor_lock:
                 monitor = account_traffic_monitor.observe(user["id"], [float(v) for v in features_in])
-                if monitor["alert"]:
-                    ACCOUNT_STORE.flag_review(user["id"], monitor.get("reason") or "Unusual repeated-query pattern")
+                score = float(monitor.get("score") or 0.0)
+                if monitor["alert"] or score >= RISK_REVIEW_SCORE:
+                    risk_level = "review"
+                    risk_reason = monitor.get("reason") or f"elevated query-pattern score ({score})"
+                    ACCOUNT_STORE.record_risk_signal(user["id"], "review", score, risk_reason)
                     account_traffic_monitor.forget(user["id"])
-            if monitor["alert"]:
-                self.send(403, {"error": "Repeated or tightly clustered queries triggered a temporary review hold. This can be a false alarm; an operator can restore access.", "account_status": "review", "review_reason": monitor.get("reason"), "monitor_score": monitor.get("score")})
+                elif score >= RISK_THROTTLE_SCORE:
+                    risk_level = "throttle"
+                    risk_reason = f"moderate query-pattern score ({score}); minute quota temporarily reduced"
+                    ACCOUNT_STORE.record_risk_signal(user["id"], "throttle", score, risk_reason)
+                elif score >= RISK_WARN_SCORE:
+                    risk_level = "warn"
+                    risk_reason = f"mild query-pattern score ({score}); activity is being monitored"
+                    ACCOUNT_STORE.record_risk_signal(user["id"], "warn", score, risk_reason)
+                else:
+                    risk_level = "normal"
+                    risk_reason = None
+            if risk_level == "review":
+                self.send(403, {"error": "Repeated or tightly clustered queries triggered a temporary review hold. This can be a false alarm; you can submit a review request below or ask an operator to restore access.", "account_status": "review", "review_reason": risk_reason, "monitor_score": score})
                 return
             self.send(200, {"model_id": model_id, "model_name": model_ref["name"], "prediction": result,
                             "queries_remaining": remaining, "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
+                            "risk_level": risk_level, "risk_note": risk_reason,
                             "monitoring_note": "Usage patterns are checked; alerts are not proof of misuse."})
             return
 
         if path == "/api/admin/account-status":
-            if not self._admin_authorized():
+            actor = self._operator_actor()
+            if not actor:
                 return
+            actor_id, actor_label, _ = actor
             account_id = str(data.get("account_id", ""))
             status = str(data.get("status", ""))
             note = str(data.get("note", ""))
             try:
-                updated = ACCOUNT_STORE.set_status(account_id, status, note)
+                updated = ACCOUNT_STORE.set_status(account_id, status, note, actor_id=actor_id, actor_label=actor_label)
             except ValueError as exc:
                 self.send(422, {"error": str(exc)})
                 return
@@ -741,7 +1015,81 @@ class Handler(BaseHTTPRequestHandler):
             if status == "active":
                 with account_monitor_lock:
                     account_traffic_monitor.forget(account_id)
-            self.send(200, {"ok": True, "account_id": account_id, "status": status})
+                text_traffic_monitor.forget(account_id)
+            self.send(200, {"ok": True, "account_id": account_id, "status": status, "actor": actor_label})
+            return
+
+        if path == "/api/admin/account-role":
+            actor = self._operator_actor()
+            if not actor:
+                return
+            actor_id, actor_label, _ = actor
+            account_id = str(data.get("account_id", ""))
+            role = str(data.get("role", ""))
+            reason = str(data.get("reason", ""))
+            try:
+                updated = ACCOUNT_STORE.set_role(account_id, role, actor_id=actor_id, actor_label=actor_label, reason=reason)
+            except ValueError as exc:
+                self.send(422, {"error": str(exc)})
+                return
+            if not updated:
+                self.send(404, {"error": "account not found"})
+                return
+            self.send(200, {"ok": True, "account_id": account_id, "role": role, "actor": actor_label})
+            return
+
+        if path == "/api/admin/model-access":
+            actor = self._operator_actor(allow_model_owner=True)
+            if not actor:
+                return
+            actor_id, actor_label, _ = actor
+            account_id = str(data.get("account_id", ""))
+            model_id = str(data.get("model_id", ""))
+            allowed_flag = data.get("allowed")
+            if not isinstance(allowed_flag, bool):
+                self.send(422, {"error": "allowed must be a boolean"})
+                return
+            reason = str(data.get("reason", ""))
+            updated = ACCOUNT_STORE.set_model_access(
+                account_id, model_id, allowed_flag,
+                actor_id=actor_id, actor_label=actor_label, reason=reason,
+            )
+            if not updated:
+                self.send(404, {"error": "account or model not found"})
+                return
+            self.send(200, {"ok": True, "account_id": account_id, "model_id": model_id, "allowed": allowed_flag, "actor": actor_label})
+            return
+
+        if path == "/api/admin/appeals/resolve":
+            actor = self._operator_actor()
+            if not actor:
+                return
+            actor_id, actor_label, _ = actor
+            appeal_id = str(data.get("appeal_id", ""))
+            decision = str(data.get("decision", ""))
+            resolution_note = str(data.get("resolution_note", ""))
+            new_status = data.get("new_account_status")
+            if new_status == "":
+                new_status = None
+            try:
+                resolved = ACCOUNT_STORE.resolve_appeal(
+                    appeal_id,
+                    decision,
+                    resolution_note=resolution_note,
+                    actor_id=actor_id,
+                    actor_label=actor_label,
+                    new_account_status=new_status,
+                )
+            except ValueError as exc:
+                self.send(422, {"error": str(exc)})
+                return
+            if not resolved:
+                self.send(404, {"error": "appeal not found"})
+                return
+            if new_status == "active":
+                with account_monitor_lock:
+                    account_traffic_monitor.forget(resolved["account_id"])
+            self.send(200, {"ok": True, "appeal": resolved, "actor": actor_label})
             return
 
         if path == "/api/mock-upstream":
@@ -1003,11 +1351,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    host = os.environ.get("MODELGUARD_HOST") or os.environ.get("MODELguard_HOST") or "127.0.0.1"
+    default_host = "0.0.0.0" if (IS_PRODUCTION or os.environ.get("RENDER")) else "127.0.0.1"
+    host = os.environ.get("MODELGUARD_HOST", "").strip() or default_host
     port = _parse_int_env("PORT", 8000, 1, 65535)
+    mode = "production" if IS_PRODUCTION else "local-dev"
     print(
-        f"ModelGuard local lab ready on http://{host}:{port}; synthetic logistic model trained. "
-        f"ONNX Runtime: {'available' if ONNX_AVAILABLE else 'unavailable'}. Health: /api/health",
+        f"ModelGuard ({mode}) ready on http://{host}:{port}. "
+        f"ONNX Runtime: {'available' if ONNX_AVAILABLE else 'unavailable'}. "
+        f"Text model: {'available' if TEXT_ADAPTER.is_available else 'unavailable'}. Health: /api/health",
         flush=True,
     )
     ThreadingHTTPServer((host, port), Handler).serve_forever()

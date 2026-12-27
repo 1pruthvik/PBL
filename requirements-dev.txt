@@ -1,0 +1,7 @@
+# Development, offline model exporter, and full test suite dependencies
+# NOT installed on Render production runtime (keep requirements.txt minimal).
+-r requirements.txt
+
+# Offline model export & exporter tests (tests/test_exporter_and_live_monitor.py)
+scikit-learn==1.8.0
+torch==2.14.0

@@ -89,12 +89,19 @@ python export_model.py --demo-pytorch-stock
 
 ## Tests
 
+The full test suite includes offline exporter tests that need scikit-learn and PyTorch. These are development-only dependencies and are not installed by the web service's `requirements.txt`.
+
 ```bash
+# Full local test suite
+python -m pip install --no-cache-dir -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
+
+For the website/runtime environment only, install `requirements.txt`. Install `requirements-dev.txt` only when running the complete local test suite or PyTorch/scikit-learn exporter examples.
 
 ## Security boundary & documentation
 
 - **Not production-hardened:** No TLS termination, external identity provider, key rotation, or distributed rate-limit store across processes. Do not expose the local server to the public internet.
-- **Does not prevent all extraction:** Rate caps, bearer auth, and benign-calibrated monitoring raise extraction cost and surface signals, but low-rate or natural-distribution queries can remain below detection thresholds.
-- **Docs:** [`docs/research_notes.md`](docs/research_notes.md) · [`docs/decisions.md`](docs/decisions.md) · [`docs/model-handoff.md`](docs/model-handoff.md) · [`docs/implementation-notes.md`](docs/implementation-notes.md) · [`docs/literature-review.md`](docs/literature-review.md)
+- **Does not prevent all extraction:** Rate caps, bearer auth, experimental monitoring, and optional probability quantization raise extraction cost and surface signals, but cannot guarantee extraction is impossible. In our Stage 4 synthetic benchmark, slow natural-looking queries and diverse systematic sweeps evaded the experimental text monitor.
+- **Docs:** [`docs/PROJECT_CONTEXT.md`](docs/PROJECT_CONTEXT.md) · [`docs/operations-and-security.md`](docs/operations-and-security.md) · [`docs/stage4-evaluation.md`](docs/stage4-evaluation.md) · [`docs/account-portal.md`](docs/account-portal.md) · [`docs/api-gateway.md`](docs/api-gateway.md) · [`docs/decisions.md`](docs/decisions.md) · [`docs/model-handoff.md`](docs/model-handoff.md) · [`docs/implementation-notes.md`](docs/implementation-notes.md) · [`docs/literature-review.md`](docs/literature-review.md)
+- **Stage 4 evaluation:** `python eval_distilbert_stage4.py` (uses synthetic sentences and optional local DistilBERT ONNX weights under `MODELGUARD_MODEL_STORE`).
