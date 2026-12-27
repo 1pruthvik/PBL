@@ -57,12 +57,13 @@
     </section>
 
     <section class="copy-step" id="step-asker" aria-labelledby="step-asker-title" hidden>
-      <h2 id="step-asker-title">Choose who is asking</h2>
-      <p>Pick one example. These are test patterns, not labels for real people.</p>
+      <h2 id="step-asker-title">Choose a request pattern</h2>
+      <p>Pick one isolated example. These patterns demonstrate behavior; they do not identify real people or prove intent.</p>
       <div class="chooser-grid" role="group" aria-label="Choose an example question pattern">
         <button class="chooser-card" type="button" data-scenario="honest" aria-pressed="true"><strong>An honest user</strong><span>A few ordinary, varied questions.</span></button>
         <button class="chooser-card" type="button" data-scenario="random" aria-pressed="false"><strong>Someone asking random questions</strong><span>Many broad, varied questions.</span></button>
         <button class="chooser-card" type="button" data-scenario="careful" aria-pressed="false"><strong>Someone careful who looks normal</strong><span>Slower questions that resemble ordinary use.</span></button>
+        <button class="chooser-card" type="button" data-scenario="extraction" aria-pressed="false"><strong>A model-extraction attempt</strong><span>Systematic questions sent to learn an imitation of the example model.</span></button>
       </div>
       <div class="copy-controls"><button class="button-secondary" id="step-back-2" type="button">Back</button><button class="button-primary" id="step-next-2" type="button">Next</button></div>
     </section>
@@ -90,7 +91,7 @@
       <div class="result-grid" aria-label="Results from the selected run">
         <div class="result-measure"><strong id="result-answered">—</strong><span>Questions answered</span></div>
         <div class="result-measure"><strong id="result-agreement">—</strong><span>How often the copy agrees</span></div>
-        <div class="result-measure"><strong id="result-stopped">—</strong><span>Was this user stopped?</span></div>
+        <div class="result-measure"><strong id="result-stopped">—</strong><span>Was this request pattern stopped?</span></div>
       </div>
       <div class="comparison" aria-label="Comparison of protection on and off">
         <div class="comparison-row" data-mode="on"><span>Protection on</span><div class="comparison-track"><div class="comparison-fill" id="bar-on"></div></div><strong id="count-on">—</strong></div>

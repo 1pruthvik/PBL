@@ -434,8 +434,18 @@ def run_attack(strategy: str, budget: int, subtype: str = "logistic regression")
         return sandbox.run_attack(strategy, budget, subtype)
 
 
-def _run_isolated_demo_once(strategy: str, protected: bool) -> dict:
+COPY_DEMO_SCENARIOS = {
+    "honest": {"budget": 6, "strategy": "natural"},
+    "random": {"budget": 500, "strategy": "random"},
+    "careful": {"budget": 500, "strategy": "low_rate"},
+    "extraction": {"budget": 500, "strategy": "systematic"},
+}
+
+
+def _run_isolated_demo_once(scenario: str, protected: bool) -> dict:
     """Run only inside a fresh research sandbox; never mutate live policy or model state."""
+    if scenario not in COPY_DEMO_SCENARIOS:
+        raise ValueError("Choose a supported local request-pattern example.")
     local = StudentResearchSandbox(
         STUDENT_DATA_FILE,
         seed=2027,
@@ -449,25 +459,28 @@ def _run_isolated_demo_once(strategy: str, protected: bool) -> dict:
         confidence=False,
         block_flagged=protected,
     )
-    budget = 6 if strategy == "honest" else 500
-    actual_strategy = "natural" if strategy == "honest" else ("low_rate" if strategy == "careful" else "random")
-    result = local.run_attack(actual_strategy, budget)
+    settings = COPY_DEMO_SCENARIOS[scenario]
+    budget = settings["budget"]
+    result = local.run_attack(settings["strategy"], budget)
     if "error" in result:
         raise ValueError(result["error"])
+    stopped = result.get("action") == "blocked by calibrated monitor"
     return {
         "queries_answered": int(result["queries"]),
-        "questions_requested": budget,
-        "stopped": bool(result["flagged"] and protected),
+        "strategy": settings["strategy"],
+        "questions_requested": int(result["budget_requested"]),
+        "requests_observed": int(result["requests_observed"]),
+        "stopped": stopped,
         "flagged": bool(result["flagged"]),
-        "copy_agreement_pct": None if strategy == "honest" else result["fidelity"],
+        "copy_agreement_pct": None if scenario == "honest" else result["fidelity"],
         "detection_delay": result["detection_delay"],
         "action": result["action"],
     }
 
 
 def run_isolated_copy_demo(scenario: str) -> dict:
-    if scenario not in {"honest", "random", "careful"}:
-        raise ValueError("Choose an honest user, random questions, or careful questions.")
+    if scenario not in COPY_DEMO_SCENARIOS:
+        raise ValueError("Choose an honest, random, careful, or extraction-style request pattern.")
     return {
         "scenario": scenario,
         "demo_only": True,
