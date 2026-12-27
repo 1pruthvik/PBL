@@ -70,19 +70,42 @@
 
     <section class="copy-step" id="step-run" aria-labelledby="step-run-title" hidden>
       <h2 id="step-run-title">Run the test</h2>
-      <p>The same example is run in two fresh demo sessions so you can compare the setting on and off.</p>
-      <label class="demo-toggle"><input id="protection-switch" type="checkbox" checked><span>Protection on for this demo<small>This changes only the isolated comparison. It never changes live safety settings.</small></span></label>
-      <progress id="run-progress" max="1" value="0" aria-label="Copy test progress"></progress>
-      <div class="copy-flow" id="copy-flow" aria-label="A question passes through a check before reaching the model">
-        <div class="flow-node">Question<small>Example input</small></div>
-        <span class="flow-link" aria-hidden="true"><i class="flow-packet"></i>→</span>
-        <div class="flow-gate" aria-hidden="true"></div>
-        <span class="flow-link" aria-hidden="true"><i class="flow-packet"></i>→</span>
-        <div class="flow-node">Student model<small>Pass or not pass</small></div>
+      <p>The chosen pattern runs in two fresh sandbox sessions. The panel at right will show the actual normalized inputs observed and the model result for every request.</p>
+      <div class="run-test-layout">
+        <div class="run-test-controls">
+          <label class="demo-toggle"><input id="protection-switch" type="checkbox" checked><span>Protection on for the displayed result<small>Both settings are tested in isolated sessions. This switch only chooses which result is summarized; it never changes live safety settings.</small></span></label>
+          <progress id="run-progress" max="1" value="0" aria-label="Copy test progress"></progress>
+          <div class="copy-flow" id="copy-flow" aria-label="A request passes through a check before reaching the model">
+            <div class="flow-node">Input<small>selected pattern</small></div>
+            <span class="flow-link" aria-hidden="true"><i class="flow-packet"></i>→</span>
+            <div class="flow-gate" aria-hidden="true"></div>
+            <span class="flow-link" aria-hidden="true"><i class="flow-packet"></i>→</span>
+            <div class="flow-node">Teacher model<small>label or block</small></div>
+          </div>
+          <p class="demo-progress" id="demo-progress" role="status" aria-live="polite">Ready. No requests have been sent yet.</p>
+          <button class="button-primary run-test-button" id="run-copy-test" type="button">Run the test</button>
+          <div class="copy-controls"><button class="button-secondary" id="step-back-3" type="button">Back</button><span></span></div>
+        </div>
+        <aside class="request-trace" aria-labelledby="request-trace-title">
+          <h3 id="request-trace-title">Actual inputs used in this demo run</h3>
+          <p class="trace-status" id="trace-status" role="status" aria-live="polite">Run the selected pattern to load its exact input trace. These are local sandbox model inputs, not external API traffic.</p>
+          <div class="trace-mode" id="trace-mode" hidden role="group" aria-label="Select which run's input trace to inspect">
+            <button type="button" id="trace-on" aria-pressed="true">Protection on</button>
+            <button type="button" id="trace-off" aria-pressed="false">Protection off</button>
+          </div>
+          <p id="trace-summary" class="trace-summary" hidden></p>
+          <div class="trace-table-wrap" id="trace-table-wrap" role="region" aria-label="Scrollable list of every observed request and input" tabindex="0" hidden>
+            <table class="trace-table">
+              <thead><tr><th scope="col">#</th><th scope="col">Age scaled</th><th scope="col">Study scaled</th><th scope="col">Failures scaled</th><th scope="col">Absences scaled</th><th scope="col">Model result</th><th scope="col">Monitor</th></tr></thead>
+              <tbody id="trace-table-body"></tbody>
+            </table>
+          </div>
+          <div class="trace-actions">
+            <button class="button-secondary" id="download-trace" type="button" hidden>Download this trace (CSV)</button>
+            <button class="button-primary" id="show-demo-results" type="button" hidden>Continue to results</button>
+          </div>
+        </aside>
       </div>
-      <p class="demo-progress" id="demo-progress" role="status" aria-live="polite">Ready. No questions have been sent.</p>
-      <button class="button-primary run-test-button" id="run-copy-test" type="button">Run the test</button>
-      <div class="copy-controls"><button class="button-secondary" id="step-back-3" type="button">Back</button><span></span></div>
     </section>
 
     <section class="copy-step" id="step-result" aria-labelledby="step-result-title" hidden>

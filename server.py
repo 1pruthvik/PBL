@@ -461,7 +461,7 @@ def _run_isolated_demo_once(scenario: str, protected: bool) -> dict:
     )
     settings = COPY_DEMO_SCENARIOS[scenario]
     budget = settings["budget"]
-    result = local.run_attack(settings["strategy"], budget)
+    result = local.run_attack(settings["strategy"], budget, include_query_log=True)
     if "error" in result:
         raise ValueError(result["error"])
     stopped = result.get("action") == "blocked by calibrated monitor"
@@ -476,6 +476,9 @@ def _run_isolated_demo_once(scenario: str, protected: bool) -> dict:
         "original_model_accuracy_pct": result["teacher_accuracy"],
         "surrogate_accuracy_pct": result["substitute_accuracy"],
         "surrogate_training_source": "local model API responses only",
+        "query_input_scale": result["query_input_scale"],
+        "feature_names": result["feature_names"],
+        "query_log": result["query_log"],
         "detection_delay": result["detection_delay"],
         "action": result["action"],
     }

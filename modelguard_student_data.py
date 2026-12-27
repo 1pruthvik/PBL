@@ -255,7 +255,7 @@ class StudentResearchSandbox:
             return min(candidates, key=lambda row: abs(prob(substitute, row) - 0.5))
         return candidates[0]
 
-    def run_attack(self, strategy: str, budget: int, _subtype: str = "logistic regression") -> dict[str, Any]:
+    def run_attack(self, strategy: str, budget: int, _subtype: str = "logistic regression", *, include_query_log: bool = False) -> dict[str, Any]:
         allowed_strategy = {"random", "adaptive", "natural", "low_rate", "grid", "systematic", "repeated"}
         if strategy not in allowed_strategy:
             raise ValueError(f"strategy must be one of {sorted(allowed_strategy)}")
@@ -271,6 +271,7 @@ class StudentResearchSandbox:
         rng = random.Random(self.seed + len(self.state["events"]) * 13 + budget)
         queried: list[tuple[list[float], int]] = []
         responses: list[tuple[int, float | None]] = []
+        query_log: list[dict[str, Any]] = []
         detector_observations = 0
         detection_delay: int | None = None
         peak_score = 0.0
@@ -281,15 +282,31 @@ class StudentResearchSandbox:
             detector_observations += 1
             monitor = self.detector.observe(f"research:{run_id}", row)
             peak_score = max(peak_score, float(bool(monitor["alert"])))
+            trace_item = None
+            if include_query_log:
+                trace_item = {
+                    "request_number": index + 1,
+                    "input": {name: float(value) for name, value in zip(self.feature_names, row)},
+                    "monitor_alert": bool(monitor["alert"]),
+                    "monitor_signals": list(monitor.get("signals", [])),
+                }
             if detector_enabled and monitor["alert"] and detection_delay is None:
                 detection_delay = index + 1
                 if self.state["policy"].get("block_flagged"):
+                    if trace_item is not None:
+                        trace_item["status"] = "blocked_before_prediction"
+                        trace_item["label"] = None
+                        query_log.append(trace_item)
                     break
             probability = prob(self.teacher, row)
             label = int(probability >= 0.5)
             visible_probability = probability if self.state["policy"]["confidence"] else None
             queried.append((row, label))
             responses.append((label, visible_probability))
+            if trace_item is not None:
+                trace_item["status"] = "answered"
+                trace_item["label"] = label
+                query_log.append(trace_item)
             if len(queried) >= 8 and (len(queried) % 5 == 0):
                 substitute = fit(queried, steps=600, rate=0.25)
         if len(queried) >= 1:
@@ -325,7 +342,7 @@ class StudentResearchSandbox:
         self.state["events"] = self.state["events"][:8]
         blocking = bool(flagged and self.state["policy"].get("block_flagged"))
         action = "blocked by calibrated monitor" if blocking else ("flagged by calibrated monitor" if flagged else "not flagged in this run")
-        return {
+        payload = {
             "run_id": run_id,
             "model": self.state["model"],
             "evaluation_dataset": f"{len(self.holdout)} disjoint UCI honest-test rows",
@@ -363,3 +380,7 @@ class StudentResearchSandbox:
             "dataset": self.state["dataset"],
             "disclaimer": "Controlled local UCI Student Performance study only. It is not representative of other populations; a detector signal is not proof of misuse, and normal-looking extraction may evade detection.",
         }
+        if include_query_log:
+            payload["query_log"] = query_log
+            payload["query_input_scale"] = "normalized to the training-partition min/max range"
+        return payload

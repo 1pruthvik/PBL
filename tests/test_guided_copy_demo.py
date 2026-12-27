@@ -51,6 +51,13 @@ class GuidedCopyDemoApiTests(unittest.TestCase):
                 self.assertIsInstance(result["protection_on"]["original_model_accuracy_pct"], (int, float))
                 self.assertIsInstance(result["protection_on"]["surrogate_accuracy_pct"], (int, float))
                 self.assertEqual(result["protection_on"]["surrogate_training_source"], "local model API responses only")
+                for mode in ("protection_on", "protection_off"):
+                    run = result[mode]
+                    trace = run["query_log"]
+                    self.assertEqual(len(trace), run["requests_observed"])
+                    self.assertEqual(sum(item["status"] == "answered" for item in trace), run["queries_answered"])
+                    self.assertEqual(run["feature_names"], ["age_scaled", "studytime_scaled", "failures_scaled", "absences_scaled"])
+                    self.assertTrue(all(set(item["input"]) == set(run["feature_names"]) for item in trace))
                 self.assertFalse(result["protection_off"]["stopped"])
                 if scenario == "honest":
                     self.assertIsNone(result["protection_on"]["copy_agreement_pct"])
@@ -61,6 +68,8 @@ class GuidedCopyDemoApiTests(unittest.TestCase):
                     self.assertTrue(result["protection_on"]["flagged"])
                     self.assertTrue(result["protection_on"]["stopped"])
                     self.assertEqual(result["protection_on"]["action"], "blocked by calibrated monitor")
+                    self.assertEqual(len(result["protection_on"]["query_log"]), 15)
+                    self.assertEqual(result["protection_on"]["query_log"][-1]["status"], "blocked_before_prediction")
                     self.assertFalse(result["protection_off"]["flagged"])
                     self.assertGreater(result["protection_off"]["queries_answered"], result["protection_on"]["queries_answered"])
                 self.assertEqual(server.state["policy"], original_policy)
