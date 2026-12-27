@@ -28,6 +28,18 @@ class HttpExtractionEvaluationTests(unittest.TestCase):
         ):
             self.assertGreaterEqual(report["metrics"][name], 0)
         self.assertEqual(len(report["dataset"]["sha256"]), 64)
+        self.assertIn("sequential_monitor", report)
+        self.assertIn("calibrated_threshold", report["sequential_monitor"]["threshold_calibration"])
+
+    def test_repeated_http_queries_trigger_sequential_monitor(self):
+        report = run_benchmark(
+            teacher_family="logistic", substitute_family="decision_tree",
+            strategy="repeated", budget=25, seed=31,
+        )
+        monitor = report["sequential_monitor"]
+        self.assertTrue(monitor["attack_alerted"])
+        self.assertIsNotNone(monitor["attack_detection_delay_queries"])
+        self.assertEqual(report["protocol"]["queries_made"], 25)
 
     def test_probability_output_is_explicit_but_attack_records_are_not_leaked(self):
         report = run_benchmark(

@@ -470,6 +470,7 @@ PUBLIC_STATIC_FILES = frozenset({
     "docs/project-understanding.svg",
     "docs/research_notes.md",
     "docs/http-extraction-evaluation.md",
+    "docs/model-fingerprinting.md",
     "examples/stock_price_linear.json",
     "examples/stock_price_linear_parity.json",
 })

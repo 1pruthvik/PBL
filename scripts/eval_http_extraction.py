@@ -15,6 +15,7 @@ import json
 import math
 import secrets
 import statistics
+import sys
 import threading
 import time
 import urllib.error
@@ -22,6 +23,10 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import numpy as np
 from sklearn.datasets import load_wine
@@ -35,6 +40,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
 from modelguard_output_defense import OrderedProbabilityQuantizer
+from modelguard_sequential_monitor import CalibratedSequentialMonitor
 
 
 def _estimator(family: str, seed: int):
@@ -200,9 +206,10 @@ def _fit_substitute(family: str, seed: int, x: np.ndarray, y: np.ndarray,
 def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = "random_forest",
                   strategy: str = "random", budget: int = 100, seed: int = 31,
                   expose_scores: bool = False, defense: str = "none",
-                  quantization_epsilon: float = 0.05) -> dict[str, Any]:
-    if strategy not in {"random", "natural", "adaptive"}:
-        raise ValueError("strategy must be random, natural, or adaptive")
+                  quantization_epsilon: float = 0.05,
+                  monitor_target_fpr: float = 0.05) -> dict[str, Any]:
+    if strategy not in {"random", "natural", "adaptive", "repeated", "systematic"}:
+        raise ValueError("strategy must be random, natural, adaptive, repeated, or systematic")
     if not 1 <= int(budget) <= 2000:
         raise ValueError("budget must be between 1 and 2000 HTTP queries")
     data = load_wine()
@@ -213,6 +220,9 @@ def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = 
     )
     teacher = _estimator(teacher_family, seed).fit(x_train, y_train)
     test_teacher = teacher.predict(x_test)
+    sequential_monitor, monitor_calibration = CalibratedSequentialMonitor.calibrate(
+        x_train, session_count=30, target_fpr=monitor_target_fpr, seed=seed + 701,
+    )
     oracle = LocalOracle(
         teacher, x_all.shape[1], sorted(int(v) for v in np.unique(y_all)),
         expose_scores, defense=defense, quantization_epsilon=quantization_epsilon,
@@ -224,6 +234,8 @@ def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = 
     query_labels: list[int] = []
     probability_targets: list[tuple[list[int], list[float]]] = []
     latencies: list[float] = []
+    risk_tier_events: list[dict[str, Any]] = []
+    last_risk_level = "normal"
     sub = None
     try:
         for i in range(min(int(budget), len(remaining))):
@@ -237,10 +249,28 @@ def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = 
                     chosen_position = int(rng.integers(len(remaining)))
             elif strategy == "random":
                 chosen_position = int(rng.integers(len(remaining)))
-            else:  # natural: randomized natural rows, consumed once without replacement
+            elif strategy == "systematic":
+                chosen_position = min(range(len(remaining)), key=lambda pos: x_train[remaining[pos], 0])
+            else:  # natural: seeded natural records consumed once in source order
                 chosen_position = 0
-            train_index = remaining.pop(chosen_position)
+            if strategy == "repeated":
+                train_index = int(order[0])
+            else:
+                train_index = remaining.pop(chosen_position)
             row = x_train[train_index]
+            detector_result = sequential_monitor.observe(row)
+            if detector_result["risk_level"] != last_risk_level:
+                risk_tier_events.append({
+                    "query": i + 1,
+                    "risk_level": detector_result["risk_level"],
+                    "confidence_level": detector_result["confidence_level"],
+                    "recommended_action": detector_result["recommended_action"],
+                    "explanation": detector_result["explanation"],
+                    "confidence_note": detector_result["confidence_note"],
+                })
+                last_risk_level = detector_result["risk_level"]
+            # Research instrumentation only: do not suppress, throttle, or stop
+            # benchmark traffic based on the detector recommendation.
             answer, latency = _api_query(oracle.url, oracle.token, row)
             query_rows.append(row.copy())
             query_labels.append(int(answer["label"]))
@@ -284,6 +314,17 @@ def run_benchmark(*, teacher_family: str = "logistic", substitute_family: str = 
                 "holdout_rows": int(len(x_test)),
                 "holdout_used_for_queries": False,
             },
+            "sequential_monitor": {
+            "kind": "calibrated nearest-query CUSUM",
+            "research_only": True,
+            "enforcement": "none; recommendations do not alter benchmark traffic",
+            "threshold_calibration": monitor_calibration,
+            "risk_tier_events": risk_tier_events,
+            "final_risk_level": sequential_monitor.risk_level,
+            "attack_score_max": round(sequential_monitor.max_score, 6),
+            "attack_alerted": sequential_monitor.detection_delay is not None,
+            "attack_detection_delay_queries": sequential_monitor.detection_delay,
+            },
             "metrics": {
                 "teacher_holdout_accuracy_pct": round(float(accuracy_score(y_test, test_teacher)) * 100, 3),
                 "substitute_holdout_accuracy_pct": round(float(accuracy_score(y_test, sub_pred)) * 100, 3),
@@ -309,19 +350,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--teacher", choices=("logistic", "decision_tree", "random_forest", "hist_gradient_boosting"), default="logistic")
     parser.add_argument("--substitute", choices=("logistic", "decision_tree", "random_forest", "hist_gradient_boosting"), default="random_forest")
-    parser.add_argument("--strategy", choices=("random", "natural", "adaptive"), default="random")
+    parser.add_argument("--strategy", choices=("random", "natural", "adaptive", "repeated", "systematic"), default="random")
     parser.add_argument("--budget", type=int, default=100)
     parser.add_argument("--seed", type=int, default=31)
     parser.add_argument("--scores", action="store_true", help="Return class probabilities as well as labels (unless defense is label_only)")
     parser.add_argument("--defense", choices=("none", "label_only", "ordered_quantization"), default="none")
     parser.add_argument("--quantization-epsilon", type=float, default=0.05, help="Ordered quantizer L1 radius")
+    parser.add_argument("--monitor-target-fpr", type=float, default=0.05, help="Target false-alert fraction for benign-only sequential calibration")
     parser.add_argument("--output", type=Path, help="Write JSON report to this path (otherwise stdout)")
     args = parser.parse_args(argv)
     try:
         report = run_benchmark(teacher_family=args.teacher, substitute_family=args.substitute,
                                strategy=args.strategy, budget=args.budget, seed=args.seed,
                                expose_scores=args.scores, defense=args.defense,
-                               quantization_epsilon=args.quantization_epsilon)
+                               quantization_epsilon=args.quantization_epsilon,
+                               monitor_target_fpr=args.monitor_target_fpr)
     except ValueError as exc:
         parser.error(str(exc))
     raw = json.dumps(report, indent=2, sort_keys=True) + "\n"
