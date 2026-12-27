@@ -5,7 +5,7 @@ const FRIENDLY_NAMES = {
   'distilbert-sst2-sentiment': 'Sentence Mood Checker (Positive / Negative)',
   'distilroberta-sentfin-onnx': 'Financial Headline Checker',
   'roberta-go-emotions-onnx': 'Emotion Checker (28 feelings)',
-  'student-outcome-demo': 'Student Outcome Example',
+  'student-outcome-demo': 'Student pass example',
   'illustrative-price-formula': 'Sample Price Calculator',
 };
 
@@ -13,7 +13,7 @@ const FRIENDLY_DESC = {
   'distilbert-sst2-sentiment': 'Type any English sentence to check if it sounds positive or negative.',
   'distilroberta-sentfin-onnx': 'Paste a short financial news headline to check if it sounds positive, neutral, or negative.',
   'roberta-go-emotions-onnx': 'Type a short message to see which emotion words stand out most.',
-  'student-outcome-demo': 'Enter four numbers between 0 and 1 to see a sample practice prediction.',
+  'student-outcome-demo': 'Try four details from the server-provided ranges. This example is less accurate than always guessing pass on its held-out records.',
   'illustrative-price-formula': 'Enter sample price numbers to try a simple arithmetic calculator example.',
 };
 
@@ -22,6 +22,10 @@ const FRIENDLY_FIELDS = {
   practice: 'Practice (0 to 1)',
   prior_score: 'Previous score (0 to 1)',
   sleep_hours: 'Sleep hours (0 to 1)',
+  age: 'Age (years)',
+  studytime: 'Weekly study time (category)',
+  failures: 'Past class failures',
+  absences: 'Absences (days)',
   open_price: 'Open price',
   high_price: 'High price',
   low_price: 'Low price',
@@ -170,8 +174,27 @@ function renderModelMeta(model) {
   const priv = document.createElement('span');
   priv.className = 'subtle';
   priv.textContent = 'We do not save what you type or enter.';
-  strip.append(statusPill, priv);
+  if (model.privacy_note) {
+    const privacy = document.createElement('span');
+    privacy.className = 'subtle';
+    privacy.textContent = model.privacy_note;
+    strip.append(statusPill, priv, privacy);
+  } else {
+    strip.append(statusPill, priv);
+  }
   box.append(strip);
+  if (model.quality_metrics) {
+    const quality = document.createElement('p');
+    quality.className = 'subtle';
+    quality.textContent = `Small held-out check: ${model.quality_metrics.accuracy_pct}% correct; always guessing pass got ${model.quality_metrics.baseline_accuracy_pct}% (${model.quality_metrics.holdout_rows} records). This is an example, not a reliable student assessment.`;
+    box.append(quality);
+  }
+  if (model.limitation_note && !model.quality_metrics) {
+    const limitation = document.createElement('p');
+    limitation.className = 'subtle';
+    limitation.textContent = model.limitation_note;
+    box.append(limitation);
+  }
 
   // Tuck technical details inside a collapsed drawer so normal users stay clutter-free
   if (model.source_url || model.license) {
@@ -225,17 +248,25 @@ function renderFeatures() {
     holder.append(label);
     return;
   }
+  const schema = Array.isArray(model.input_schema) ? model.input_schema : null;
   model.feature_names.forEach((name, index) => {
+    const field = schema?.[index];
     const label = document.createElement('label');
-    label.textContent = FRIENDLY_FIELDS[name] || name.replaceAll('_', ' ');
+    label.textContent = field ? `${field.label} (${field.minimum}–${field.maximum} ${field.unit})` : (FRIENDLY_FIELDS[name] || name.replaceAll('_', ' '));
     const input = document.createElement('input');
     input.type = 'number';
-    input.step = 'any';
+    input.step = String(field?.step ?? 'any');
     input.required = true;
-    input.value = model.examples[index];
+    input.value = field?.example ?? model.examples[index];
     input.dataset.featureIndex = String(index);
-    if (model.minimum !== null && model.minimum !== undefined) input.min = String(model.minimum);
-    if (model.maximum !== null && model.maximum !== undefined) input.max = String(model.maximum);
+    input.dataset.featureName = name;
+    if (field) {
+      input.min = String(field.minimum);
+      input.max = String(field.maximum);
+    } else {
+      if (model.minimum !== null && model.minimum !== undefined) input.min = String(model.minimum);
+      if (model.maximum !== null && model.maximum !== undefined) input.max = String(model.maximum);
+    }
     label.append(input);
     holder.append(label);
   });
@@ -411,7 +442,9 @@ $('#predict-form').addEventListener('submit', async (event) => {
   const isTextTask = model.task === 'text_classification' || model.task === 'text_multilabel_classification';
   const payload = isTextTask
     ? { model_id: model.id, text: $('#text-model-input')?.value || '' }
-    : { model_id: model.id, features: [...$('#feature-fields').querySelectorAll('input')].map(input => Number(input.value)) };
+    : model.input_schema
+      ? { model_id: model.id, input_values: Object.fromEntries([...$('#feature-fields').querySelectorAll('input')].map(input => [input.dataset.featureName, Number(input.value)])) }
+      : { model_id: model.id, features: [...$('#feature-fields').querySelectorAll('input')].map(input => Number(input.value)) };
   $('#predict-button').disabled = true;
   $('#prediction-result').hidden = true;
   $('#prediction-visual').hidden = true;

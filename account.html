@@ -5,17 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f6f4">
   <title>ModelGuard · Try AI Models</title>
-  <link rel="stylesheet" href="accounts.css">
+  <link rel="stylesheet" href="/styles.css">
   <script src="accounts.js" defer></script>
+  <script src="/site-nav.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/account.html"><span class="brand-mark">MG</span><span>ModelGuard</span></a>
-    <nav>
-      <a class="active" href="account.html">Try models</a>
-      <a href="/">How protection works</a>
-    </nav>
-  </header>
+  <header class="topbar site-header">
+          <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">MG</span><span>ModelGuard</span></a>
+          <nav class="site-nav" id="site-navigation" aria-label="Main navigation">
+            <a href="/" >Home</a>
+            <a href="/account.html" aria-current="page">Try a model</a>
+            <a href="/protection.html" >Copy test</a>
+            <a href="/models.html">My models</a>
+            <a href="/help.html">Help</a>
+          </nav>
+          <span class="site-status" id="api-status" role="status" aria-live="polite" data-state="checking">Checking server…</span>
+          <button class="mobile-menu" id="menu" type="button" aria-controls="site-navigation" aria-expanded="false">Menu</button>
+        </header>
 
   <main class="wrap">
     <section class="intro">

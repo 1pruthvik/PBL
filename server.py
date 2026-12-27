@@ -130,8 +130,6 @@ GUARD_ORIGIN_DISTINCT_LIMIT = _parse_int_env("MODELGUARD_GUARD_ORIGIN_MAX_DISTIN
 GUARD_HOLD_SECONDS = _parse_int_env("MODELGUARD_GUARD_HOLD_SECONDS", 900, 60, 86400)
 GUARD_BENIGN_FILE = os.environ.get("MODELGUARD_BENIGN_FILE", "").strip()
 STUDENT_DATA_FILE = os.environ.get("MODELGUARD_STUDENT_DATA", "").strip() or str(DEFAULT_DATASET)
-if IS_PRODUCTION and not GUARD_BENIGN_FILE:
-    raise ValueError("MODELGUARD_BENIGN_FILE must point to calibration rows in production")
 RISK_WARN_SCORE = _parse_float_env("MODELGUARD_RISK_WARN_SCORE", 0.35, 0.0, 2.0)
 RISK_THROTTLE_SCORE = _parse_float_env("MODELGUARD_RISK_THROTTLE_SCORE", 0.50, 0.0, 2.0)
 RISK_REVIEW_SCORE = _parse_float_env("MODELGUARD_RISK_REVIEW_SCORE", 0.65, 0.0, 2.0)
@@ -310,6 +308,38 @@ account_demo_formula, account_demo_formula_session = _validate_model_with_sessio
     max_features=MAX_FEATURES,
 )
 
+
+def student_account_input_schema() -> list[dict[str, object]]:
+    labels = (
+        ("Age", "years"),
+        ("Weekly study time", "hours category"),
+        ("Past class failures", "classes"),
+        ("Absences", "days"),
+    )
+    partitions = sandbox.partitions
+    schema = []
+    for index, (name, (label, unit)) in enumerate(zip(FEATURES, labels)):
+        minimum = int(math.ceil(partitions.feature_min[index]))
+        maximum = int(math.floor(partitions.feature_max[index]))
+        span = max(partitions.feature_max[index] - partitions.feature_min[index], 1.0)
+        raw_training_values = sorted(
+            row[index] * span + partitions.feature_min[index]
+            for row, _target in partitions.train
+        )
+        example = int(round(raw_training_values[len(raw_training_values) // 2]))
+        example = min(maximum, max(minimum, example))
+        schema.append({
+            "name": name.removesuffix("_scaled"),
+            "label": label,
+            "unit": unit,
+            "minimum": minimum,
+            "maximum": maximum,
+            "step": 1,
+            "example": example,
+        })
+    return schema
+
+
 GUARD_REVIEW_DB_RAW = os.environ.get("MODELGUARD_GUARD_REVIEW_DB", "").strip()
 GUARD_REVIEW_DB = GUARD_REVIEW_DB_RAW or GUARD_DB_PATH
 if GUARD_REVIEW_DB != ":memory:":
@@ -402,6 +432,57 @@ def reset() -> None:
 def run_attack(strategy: str, budget: int, subtype: str = "logistic regression") -> dict:
     with state_lock:
         return sandbox.run_attack(strategy, budget, subtype)
+
+
+def _run_isolated_demo_once(strategy: str, protected: bool) -> dict:
+    """Run only inside a fresh research sandbox; never mutate live policy or model state."""
+    local = StudentResearchSandbox(
+        STUDENT_DATA_FILE,
+        seed=2027,
+        key=secrets.token_bytes(32),
+        db_path=":memory:",
+        config=GuardConfig(),
+    )
+    local.state["policy"].update(
+        rate_limit=True,
+        pattern_detect=protected,
+        confidence=False,
+        block_flagged=protected,
+    )
+    budget = 6 if strategy == "honest" else 500
+    actual_strategy = "natural" if strategy == "honest" else ("low_rate" if strategy == "careful" else "random")
+    result = local.run_attack(actual_strategy, budget)
+    if "error" in result:
+        raise ValueError(result["error"])
+    return {
+        "queries_answered": int(result["queries"]),
+        "questions_requested": budget,
+        "stopped": bool(result["flagged"] and protected),
+        "flagged": bool(result["flagged"]),
+        "copy_agreement_pct": None if strategy == "honest" else result["fidelity"],
+        "detection_delay": result["detection_delay"],
+        "action": result["action"],
+    }
+
+
+def run_isolated_copy_demo(scenario: str) -> dict:
+    if scenario not in {"honest", "random", "careful"}:
+        raise ValueError("Choose an honest user, random questions, or careful questions.")
+    return {
+        "scenario": scenario,
+        "demo_only": True,
+        "protection_on": _run_isolated_demo_once(scenario, True),
+        "protection_off": _run_isolated_demo_once(scenario, False),
+        "model_metrics": {
+            "accuracy_pct": round(sandbox.state["honest_metrics"]["honest_accuracy"] * 100, 1),
+            "majority_baseline_accuracy_pct": round(sandbox.state["honest_metrics"]["majority_baseline_accuracy"] * 100, 1),
+            "balanced_accuracy_pct": round(sandbox.state["honest_metrics"]["balanced_accuracy"] * 100, 1),
+            "macro_f1_pct": round(sandbox.state["honest_metrics"]["macro_f1"] * 100, 1),
+            "holdout_rows": sandbox.state["honest_metrics"]["honest_rows"],
+        },
+        "guard_active": guard_registry.has_model(default_model["model_id"]),
+        "disclaimer": "A seeded local study using one small, imbalanced UCI dataset. It does not prove copying prevention or predict behavior on other models.",
+    }
 
 
 def _client_ref(client: str) -> str:
@@ -551,12 +632,18 @@ PUBLIC_STATIC_FILES = frozenset({
     "index.html",
     "account.html",
     "protection.html",
-    "ui-refresh.css",
+    "models.html",
+    "help.html",
     "static-assets/gltf-assets/RobotExpressive.glb",
     "static-assets/gltf-assets/RobotExpressive-README.md",
     "static-assets/gltf-assets/ATTRIBUTION.md",
     "styles.css",
-    "accounts.css",
+    "site-nav.js",
+    "home.js",
+    "copy-test.js",
+    "static-assets/fonts/atkinson-hyperlegible-next-400.woff2",
+    "static-assets/fonts/atkinson-hyperlegible-next-700.woff2",
+    "static-assets/fonts/OFL.txt",
     "app.js",
     "accounts.js",
     "protection-scene.js",
@@ -581,6 +668,8 @@ def _mime_for(path: Path) -> str:
         ".png": "image/png",
         ".glb": "model/gltf-binary",
         ".md": "text/markdown; charset=utf-8",
+        ".woff2": "font/woff2",
+        ".txt": "text/plain; charset=utf-8",
     }.get(path.suffix.lower(), "application/octet-stream")
 
 
@@ -712,13 +801,32 @@ class Handler(BaseHTTPRequestHandler):
                 if spec is not None:
                     meta = spec.public_metadata(available=TEXT_ADAPTERS[m["id"]].is_available)
                     enriched.append({**m, **meta})
+                elif m["id"] == "student-outcome-demo":
+                    honest_metrics = sandbox.state["honest_metrics"]
+                    enriched.append({
+                        **m,
+                        "name": "Student pass example",
+                        "description": "An example estimate using UCI student records. It is not an assessment of a real student.",
+                        "feature_names": [field["name"] for field in student_account_input_schema()],
+                        "examples": [field["example"] for field in student_account_input_schema()],
+                        "input_schema": student_account_input_schema(),
+                        "runtime": "builtin_demo",
+                        "available": True,
+                        "privacy_note": "Numeric demo inputs are not stored in SQLite.",
+                        "limitation_note": "In this small holdout, the model was less accurate than always guessing pass.",
+                        "quality_metrics": {
+                            "accuracy_pct": round(honest_metrics["honest_accuracy"] * 100, 1),
+                            "baseline_accuracy_pct": round(honest_metrics["majority_baseline_accuracy"] * 100, 1),
+                            "holdout_rows": honest_metrics["honest_rows"],
+                        },
+                    })
                 else:
                     enriched.append({
                         **m,
                         "runtime": "builtin_demo",
                         "available": True,
                         "privacy_note": "Numeric demo inputs are not stored in SQLite.",
-                        "limitation_note": "Synthetic teaching example only; not real-world validated.",
+                        "limitation_note": "Illustrative example only; not real-world validated.",
                     })
             self.send(200, {
                 "models": enriched,
@@ -881,6 +989,19 @@ class Handler(BaseHTTPRequestHandler):
                     "onnxruntime_version": ORT_VERSION,
                     "text_model_available": TEXT_ADAPTER.is_available,
                     "text_models_available": {mid: ad.is_available for mid, ad in TEXT_ADAPTERS.items()},
+                    "demo_guard_active": guard_registry.has_model(active_model["model_id"]),
+                    "copy_demo_guard_active": guard_registry.has_model(default_model["model_id"]),
+                    "demo_model_metrics": {
+                        "accuracy_pct": round(sandbox.state["honest_metrics"]["honest_accuracy"] * 100, 1),
+                        "majority_baseline_accuracy_pct": round(sandbox.state["honest_metrics"]["majority_baseline_accuracy"] * 100, 1),
+                        "balanced_accuracy_pct": round(sandbox.state["honest_metrics"]["balanced_accuracy"] * 100, 1),
+                        "majority_baseline_balanced_accuracy_pct": round(sandbox.state["honest_metrics"]["majority_baseline_balanced_accuracy"] * 100, 1),
+                        "macro_f1_pct": round(sandbox.state["honest_metrics"]["macro_f1"] * 100, 1),
+                        "majority_baseline_macro_f1_pct": round(sandbox.state["honest_metrics"]["majority_baseline_macro_f1"] * 100, 1),
+                        "holdout_rows": sandbox.state["honest_metrics"]["honest_rows"],
+                    },
+                    "benign_fpr_study_pct": round(sandbox.benign_fpr_calibrated, 2),
+                    "benign_fpr_study_sessions": sandbox.benign_session_count,
                 },
             )
             return
@@ -1083,12 +1204,35 @@ class Handler(BaseHTTPRequestHandler):
                 }, extra_headers=extra)
                 return
 
-            features_in = data.get("features")
-            if not isinstance(features_in, list) or len(features_in) > MAX_FEATURES or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in features_in):
-                self.send(422, {"error": "Enter a list of finite numeric feature values."})
-                return
             model_ref = default_model if model_id == "student-outcome-demo" else account_demo_formula
             session_ref = None if model_id == "student-outcome-demo" else account_demo_formula_session
+            if model_id == "student-outcome-demo" and "input_values" in data:
+                input_values = data.get("input_values")
+                schema = student_account_input_schema()
+                expected_names = {field["name"] for field in schema}
+                if not isinstance(input_values, dict) or set(input_values) != expected_names:
+                    self.send(422, {"error": "Enter all four student details shown in the form."})
+                    return
+                features_in = []
+                for field in schema:
+                    raw = input_values[field["name"]]
+                    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(float(raw)):
+                        self.send(422, {"error": f"Enter a valid number for {field['label']}.", "field": field["name"]})
+                        return
+                    value = float(raw)
+                    if not value.is_integer():
+                        self.send(422, {"error": f"Enter a whole number for {field['label']}.", "field": field["name"]})
+                        return
+                    if value < field["minimum"] or value > field["maximum"]:
+                        self.send(422, {"error": f"Enter {field['label'].lower()} from {field['minimum']} to {field['maximum']} {field['unit']}.", "field": field["name"]})
+                        return
+                    span = max(field["maximum"] - field["minimum"], 1)
+                    features_in.append((value - field["minimum"]) / span)
+            else:
+                features_in = data.get("features")
+                if not isinstance(features_in, list) or len(features_in) > MAX_FEATURES or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in features_in):
+                    self.send(422, {"error": "Enter a list of finite numeric feature values."})
+                    return
             if not ensure_model_guard(model_ref, session_ref) and IS_PRODUCTION:
                 self.send(503, {"error": "This model has no model-specific benign guard calibration; prediction is unavailable in production."})
                 return
@@ -1132,7 +1276,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"model_id": model_id, "model_name": model_ref["name"], "prediction": result,
                             "queries_remaining": remaining, "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
                             "risk_level": risk_level, "risk_note": risk_reason,
-                            "monitoring_note": "Usage patterns are checked; alerts are not proof of misuse."})
+                            "monitoring_status": "active" if not monitor.get("unmonitored", False) else "off",
+                            "monitoring_note": "Usage patterns are checked only when a model-specific calibration is active; alerts are not proof of misuse."})
             return
 
         if path == "/api/admin/guard/reviews":
@@ -1389,6 +1534,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(422, {"error": str(exc)})
             return
 
+        if path == "/api/demo/run":
+            allowed, remaining, retry_after = rate_check(f"copy-demo:{client}")
+            if not allowed:
+                self.send(429, {"error": "The demo is busy. Wait a moment and try again."}, extra_headers={"Retry-After": str(retry_after)})
+                return
+            try:
+                result = run_isolated_copy_demo(data.get("scenario", ""))
+                if not result["guard_active"]:
+                    result["protection_on"] = None
+                self.send(200, result)
+            except ValueError as exc:
+                self.send(422, {"error": str(exc)})
+            except Exception:
+                self.send(500, {"error": "The isolated copy test could not finish. Please try again."})
+            return
+
         if path == "/api/run":
             out = run_attack(
                 data.get("strategy", "random"),
@@ -1589,7 +1750,8 @@ class Handler(BaseHTTPRequestHandler):
                     features=x if isinstance(x, list) else None,
                     detail=mon_result.get("reason") if mon_result["alert"] else (f"output_defense={output_defense_status}" if output_defense_status else None),
                 )
-            out.update({"request_id": request_id, "policy_action": action_label, "latency_ms": latency})
+            out.update({"request_id": request_id, "policy_action": action_label, "latency_ms": latency,
+                        "monitoring_status": "active" if not mon_result.get("unmonitored", False) else "off"})
             if mon_result["alert"]:
                 out["monitor_alert"] = {"score": mon_result["score"], "reason": mon_result["reason"]}
             if output_defense_status:

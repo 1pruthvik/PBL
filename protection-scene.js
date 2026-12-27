@@ -62,7 +62,7 @@ function setScenario(value) {
 
 function setTrafficStyle(patterned) {
   const color = patterned ? new THREE.Color('#ff9d73') : new THREE.Color('#86f7c8');
-  packets.forEach((packet) => packet.material.color.copy(color));
+  packets.forEach((packet) => packet.mesh.material.color.copy(color));
   if (clientActions.Idle && clientActions.Walking && clientActions.Running) {
     const action = patterned ? clientActions.Running : clientActions.Walking;
     Object.values(clientActions).forEach((item) => item.fadeOut(0.18));
@@ -484,11 +484,6 @@ async function runDemo() {
 
 runButton?.addEventListener('click', runDemo);
 
-document.querySelector('#menu')?.addEventListener('click', () => {
-  const isOpen = document.querySelector('#sidebar')?.classList.toggle('open');
-  document.querySelector('#menu')?.setAttribute('aria-expanded', String(Boolean(isOpen)));
-});
-
 async function loadStatus() {
   try {
     const [healthResponse, modelResponse] = await Promise.all([
@@ -498,12 +493,9 @@ async function loadStatus() {
     const health = await readJson(healthResponse);
     const modelInfo = await readJson(modelResponse);
     if (!healthResponse.ok || !modelResponse.ok) throw new Error('Local model status is unavailable.');
-    const textReady = health.text_model_available;
-    document.querySelector('#api-status').textContent = textReady ? 'Local models ready' : 'Local demo ready';
     document.querySelector('#active-model-title').textContent = modelInfo.model?.name || 'Local demo model';
     document.querySelector('#policy-summary').textContent = `${modelInfo.protection?.requests_per_minute ?? '—'} requests/minute for the protected demo API. Example inputs are synthetic and stay on this computer.`;
   } catch {
-    document.querySelector('#api-status').textContent = 'Local server offline';
     document.querySelector('#active-model-title').textContent = 'No local model connected';
     document.querySelector('#policy-summary').textContent = 'Start the local ModelGuard server, then refresh this page.';
   }
