@@ -21,6 +21,7 @@ Last updated: 2026-12-27
 ## 2. Database Schema, Migrations & Retention
 
 - Single SQLite source of truth at `MODELGUARD_DB_PATH` (default `instance/accounts.sqlite3`, ignored by Git).
+- Account prediction quotas are transactional across accounts sharing an observed source address; `account_queries` stores only a SHA-256 source reference, not the raw IP. This is a single-host anti-Sybil friction, not identity proof, and distributed clients/proxy configuration can evade it.
 - **Versioned migrations** tracked in `schema_migrations` (`v1` baseline → `v2` Argon2id + roles + DB model catalog & grants + risk state + operator audit + appeals).
 - **Password hashing:** Argon2id (`argon2-cffi==25.1.0`) for all new accounts; legacy `scrypt` hashes transparently upgrade to Argon2id after a successful login.
 - **Data stored vs NOT stored:**

@@ -84,7 +84,7 @@ def _safe_user(row: sqlite3.Row) -> dict:
 
 
 class AccountStore:
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def __init__(self, db_path: str | Path, daily_limit: int = 40, minute_limit: int = 12):
         if daily_limit < 1 or minute_limit < 1:
@@ -131,6 +131,13 @@ class AccountStore:
                 db.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version,name,applied_at) VALUES(?,?,?)",
                     (2, "argon2id_roles_models_grants_risk_audit_appeals", _utc_now()),
+                )
+
+            if 3 not in applied:
+                self._migrate_v3(db)
+                db.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version,name,applied_at) VALUES(?,?,?)",
+                    (3, "shared_source_query_budgets", _utc_now()),
                 )
 
             # Always ensure default demo catalog rows exist idempotently.
@@ -256,6 +263,12 @@ class AccountStore:
             CREATE INDEX IF NOT EXISTS appeal_requests_account_idx ON appeal_requests(account_id, created_at);
             CREATE INDEX IF NOT EXISTS appeal_requests_status_idx ON appeal_requests(status, created_at);
         """)
+
+    def _migrate_v3(self, db: sqlite3.Connection) -> None:
+        columns = self._column_names(db, "account_queries")
+        if "origin_hash" not in columns:
+            db.execute("ALTER TABLE account_queries ADD COLUMN origin_hash TEXT")
+        db.execute("CREATE INDEX IF NOT EXISTS account_queries_origin_time_idx ON account_queries(origin_hash, created_at)")
 
     def _seed_default_models(self, db: sqlite3.Connection) -> None:
         now = _utc_now()
@@ -652,8 +665,15 @@ class AccountStore:
         account_id: str,
         model_id: str,
         effective_minute_limit: int | None = None,
+        *,
+        origin_id: str | None = None,
+        origin_daily_limit: int | None = None,
     ) -> tuple[bool, str, int]:
-        """Atomically apply rolling 24h and one-minute budgets."""
+        """Atomically apply rolling account and optional shared-source budgets.
+
+        Only a SHA-256 reference to ``origin_id`` is stored; raw IP/proxy values
+        are never written to the usage ledger.
+        """
         now = _utc_now()
         min_cap = max(1, int(effective_minute_limit)) if effective_minute_limit is not None else self.minute_limit
         with closing(self._connect()) as db:
@@ -673,6 +693,16 @@ class AccountStore:
                 "SELECT COUNT(*) FROM account_queries WHERE account_id=? AND created_at>?",
                 (account_id, now - 60),
             ).fetchone()[0]
+            origin_hash = hashlib.sha256(str(origin_id).encode("utf-8")).hexdigest() if origin_id else None
+            origin_cap = self.daily_limit if origin_daily_limit is None else max(1, int(origin_daily_limit))
+            if origin_hash:
+                origin_count = db.execute(
+                    "SELECT COUNT(*) FROM account_queries WHERE origin_hash=? AND created_at>?",
+                    (origin_hash, now - 86400),
+                ).fetchone()[0]
+                if origin_count >= origin_cap:
+                    db.execute("ROLLBACK")
+                    return False, "origin_daily_limit", 0
             if count_24h >= self.daily_limit:
                 db.execute("ROLLBACK")
                 return False, "daily_limit", 0
@@ -680,8 +710,8 @@ class AccountStore:
                 db.execute("ROLLBACK")
                 return False, "minute_limit", 0
             db.execute(
-                "INSERT INTO account_queries(account_id,model_id,created_at) VALUES(?,?,?)",
-                (account_id, model_id, now),
+                "INSERT INTO account_queries(account_id,model_id,created_at,origin_hash) VALUES(?,?,?,?)",
+                (account_id, model_id, now, origin_hash),
             )
             left = self.daily_limit - count_24h - 1
             db.execute("COMMIT")

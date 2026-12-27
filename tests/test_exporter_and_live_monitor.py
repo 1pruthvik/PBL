@@ -27,6 +27,7 @@ class ExporterAndLiveMonitorTests(unittest.TestCase):
             "MODEL_FILE": server.MODEL_FILE,
             "ONNX_FILE": server.ONNX_FILE,
             "API_KEY": server.API_KEY,
+            "ACCOUNT_ADMIN_KEY": server.ACCOUNT_ADMIN_KEY,
             "active_model": server.active_model,
             "active_session": server.active_session,
             "protected_rpm": server.protected_rpm,
@@ -36,6 +37,7 @@ class ExporterAndLiveMonitorTests(unittest.TestCase):
         server.MODEL_FILE = server.INSTANCE_DIR / "deployed_model.json"
         server.ONNX_FILE = server.INSTANCE_DIR / "deployed_model.onnx"
         server.API_KEY = ""
+        server.ACCOUNT_ADMIN_KEY = "live-monitor-admin-key"
         server.active_model = server.default_model
         server.active_session = None
         server.protected_rpm = 500
@@ -58,6 +60,7 @@ class ExporterAndLiveMonitorTests(unittest.TestCase):
         server.MODEL_FILE = self._orig["MODEL_FILE"]
         server.ONNX_FILE = self._orig["ONNX_FILE"]
         server.API_KEY = self._orig["API_KEY"]
+        server.ACCOUNT_ADMIN_KEY = self._orig["ACCOUNT_ADMIN_KEY"]
         server.active_model = self._orig["active_model"]
         server.active_session = self._orig["active_session"]
         server.protected_rpm = self._orig["protected_rpm"]
@@ -162,7 +165,10 @@ class ExporterAndLiveMonitorTests(unittest.TestCase):
         self.assertIn("monitor_alert", last_res)
 
         # Enabling block_flagged rejects subsequent flagged probing with HTTP 429 and no fake prediction
-        code, _, pol = self._req("/api/policy", method="POST", body={"block_flagged": True})
+        code, _, pol = self._req(
+            "/api/policy", method="POST", body={"block_flagged": True},
+            headers={"Authorization": "Bearer live-monitor-admin-key"},
+        )
         self.assertEqual(code, 200)
         self.assertTrue(pol["policy"]["block_flagged"])
 
