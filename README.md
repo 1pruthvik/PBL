@@ -16,6 +16,9 @@ Optional environment variables (validated on startup):
 - `MODELGUARD_HOST`: bind host (default `127.0.0.1`)
 - `PORT`: TCP port `1..65535` (default `8000`)
 - `MODELGUARD_API_KEY`: optional bearer key required on `POST /api/model/upload`, `POST /api/model/reset`, `POST /api/predict`, `POST /gateway/predict`, `POST /api/parity`, and `GET /api/audit` (never embedded in browser code or returned by status endpoints)
+- `MODELGUARD_ADMIN_KEY`: optional separate bearer key that enables operator account review endpoints (`GET /api/admin/accounts`, `POST /api/admin/account-status`); keep it server-side only
+- `MODELGUARD_ACCOUNT_DAILY_QUERIES`, `MODELGUARD_ACCOUNT_MINUTE_QUERIES`: per-account demo limits (defaults 40 per rolling 24 hours and 12 per minute)
+- `MODELGUARD_COOKIE_SECURE`: set `true` when served through HTTPS to mark account session cookies Secure (default `false` for local HTTP demo only)
 - `MODELGUARD_RPM`: per-client requests-per-minute cap `1..6000` (default `120`)
 - `MODELGUARD_MAX_MODEL_BYTES`: max upload size in bytes `10000..20000000` (default `5000000`)
 - `MODELGUARD_MAX_FEATURES`: max feature count `1..1024` (default `128`)
@@ -49,6 +52,14 @@ A large model should remain in its existing private serving runtime; the gateway
 
 Remote upstreams require HTTPS and explicit `MODELGUARD_UPSTREAM_HOSTS` allowlisting. `MODELGUARD_UPSTREAM_TOKEN` is sent only server-to-server and is not returned by status endpoints. Do not configure an arbitrary third-party service. This first gateway supports synchronous JSON only—not SSE/streaming, binary/multipart payloads, or provider-specific chat formats. See [`docs/api-gateway.md`](docs/api-gateway.md).
 
+## Demo user accounts and model catalog
+
+Open `/account.html` (also linked from the main navigation) to create a local demo account, sign in, and try two examples: a synthetic student-outcome classifier and an illustrative price formula. The latter is not trained market data or financial advice. The portal does not expose owner-uploaded private models.
+
+Account data is stored in `instance/accounts.sqlite3` (ignored by Git). Passwords are scrypt-hashed, session tokens are stored as hashes in the database, and model feature values are not written to account records. Demo accounts are not email-verified; this is not proof that a user is a genuine person. Limits are stored atomically in SQLite on this single host. A basic repeated/tightly clustered input monitor can put an account into a reversible `review` hold; this can produce false alarms and is not proof of extraction. An operator can inspect accounts and restore/review/suspend access only when `MODELGUARD_ADMIN_KEY` is configured. Operator endpoints must not be exposed without a protected deployment boundary.
+
+This is a local prototype, not a production identity or billing service: no email verification, password reset, MFA, distributed database/quota service, customer-level model entitlements, or formal appeal workflow is provided. Use HTTPS and set `MODELGUARD_COOKIE_SECURE=true` outside localhost. Do not treat the demo monitor as an automatic accusation or permanent-ban system. See [`docs/account-portal.md`](docs/account-portal.md) for data handling, routes, operator controls, and limitations.
+
 ## Isolated extraction study & monitoring
 
 The extraction study (`GET /api/state`, `POST /api/run`, `POST /api/policy`, `POST /api/reset`) runs **only** against the project's isolated synthetic 4-feature logistic regression teacher and held-out synthetic split—never against your uploaded model. It evaluates random, adaptive uncertainty, natural-like, and low-rate natural probing strategies using a benign-calibrated input-distance/rate monitor, reporting teacher accuracy, substitute accuracy, substitute–teacher agreement, held-out benign false-positive rate, detection delay, and per-query latency separately under each run ID.
@@ -65,6 +76,8 @@ The extraction study (`GET /api/state`, `POST /api/run`, `POST /api/policy`, `PO
 - `POST /api/parity` — original-vs-protected parity check on supplied reference rows
 - `GET /api/audit` — sanitized recent protected API telemetry (in-memory ring buffer)
 - `GET /api/state`, `POST /api/run`, `POST /api/policy`, `POST /api/reset` — isolated synthetic extraction study
+- `/api/account/*` — local demo registration/login/logout, model catalog, account usage/events, and demo prediction; see [`docs/account-portal.md`](docs/account-portal.md)
+- `/api/admin/accounts`, `/api/admin/account-status` — operator account review, enabled only when `MODELGUARD_ADMIN_KEY` is set
 
 ## Export any model safely (`export_model.py`)
 
