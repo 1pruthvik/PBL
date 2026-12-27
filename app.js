@@ -22,12 +22,12 @@ function showToast(msg) {
   setTimeout(() => toast.classList.remove('show'), 2200);
 }
 
-async function api(path, body, rawBytes = null, extraHeaders = {}) {
+async function api(path, body, rawBytes = null, extraHeaders = {}, operator = false) {
   const headers = { ...extraHeaders };
   if (rawBytes === null && body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  const key = sessionStorage.getItem('modelguard_api_key');
+  const key = sessionStorage.getItem(operator ? 'modelguard_operator_key' : 'modelguard_api_key');
   if (key) headers.Authorization = `Bearer ${key}`;
   const r = await fetch(path, {
     method: rawBytes !== null || body !== undefined ? 'POST' : 'GET',
@@ -93,8 +93,13 @@ async function refresh() {
   try {
     render(await api('/api/state'));
   } catch (e) {
-    $('#api-status').textContent = 'Model offline';
-    showStudyError(`Unable to reach the local model API: ${e.message}. Run python server.py to start the authorized lab.`);
+    if (e.status === 401) {
+      $('#api-status').textContent = 'API key required';
+      showStudyError('A user API key is required to view the research workspace. Enter the API key under For developers; this is separate from the operator key used to change safety policies.');
+    } else {
+      $('#api-status').textContent = 'Model offline';
+      showStudyError(`Unable to reach the local model API: ${e.message}. Run python server.py to start the authorized lab.`);
+    }
   }
 }
 
@@ -110,6 +115,19 @@ document.querySelectorAll('.nav-item').forEach((a) =>
   })
 );
 
+function setPolicyReadOnly(readOnly, message = '') {
+  for (const id of ['rate-limit', 'pattern-detect', 'block-flagged', 'confidence']) {
+    const control = $('#' + id);
+    if (control) control.disabled = readOnly;
+  }
+  const foot = $('.policy-foot');
+  if (foot) foot.setAttribute('title', message);
+  const access = $('#policy-access-note');
+  if (access) access.textContent = message;
+}
+
+setPolicyReadOnly(!sessionStorage.getItem('modelguard_operator_key'), sessionStorage.getItem('modelguard_operator_key') ? '' : 'Read only: set operator credentials to change policy.');
+
 for (const [id, key] of [
   ['rate-limit', 'rate_limit'],
   ['pattern-detect', 'pattern_detect'],
@@ -121,7 +139,7 @@ for (const [id, key] of [
   el.addEventListener('change', async (e) => {
     try {
       const value = key === 'confidence' ? !e.target.checked : e.target.checked;
-      const p = await api('/api/policy', { [key]: value });
+      const p = await api('/api/policy', { [key]: value }, null, {}, true);
       state.policy = p.policy;
       showToast(
         key === 'confidence'
@@ -131,7 +149,9 @@ for (const [id, key] of [
       await refreshDeployedModel();
     } catch (err) {
       e.target.checked = !e.target.checked;
-      showStudyError(err.message);
+      if (err.status === 401 || err.status === 403) {
+        setPolicyReadOnly(true, 'Operator authorization required. Safety settings are shown for transparency but cannot be changed with a user API key.');
+      } else showStudyError(err.message);
     }
   });
 }
@@ -416,11 +436,21 @@ $('#restore-model').addEventListener('click', async () => {
 
 const apiKeyInput = $('#api-access-key');
 apiKeyInput.value = sessionStorage.getItem('modelguard_api_key') || '';
+const operatorKeyInput = $('#operator-access-key');
+operatorKeyInput.value = sessionStorage.getItem('modelguard_operator_key') || '';
+$('#save-operator-key').addEventListener('click', async () => {
+  const key = operatorKeyInput.value.trim();
+  if (key) sessionStorage.setItem('modelguard_operator_key', key);
+  else sessionStorage.removeItem('modelguard_operator_key');
+  setPolicyReadOnly(!key, key ? 'Operator key saved for this tab.' : 'Read only: set operator credentials to change policy.');
+  showToast(key ? 'Operator key saved for this tab' : 'Operator key cleared');
+});
 $('#save-api-key').addEventListener('click', async () => {
   const key = apiKeyInput.value.trim();
   if (key) sessionStorage.setItem('modelguard_api_key', key);
   else sessionStorage.removeItem('modelguard_api_key');
   showToast(key ? 'Bearer key saved for this tab' : 'Bearer key cleared');
+  await refresh();
   await refreshDeployedModel();
 });
 

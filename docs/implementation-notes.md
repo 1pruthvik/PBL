@@ -17,6 +17,10 @@
   - Displays format, feature order, model fingerprint, output schema, live policy status, prediction test form, parity comparison table, and sanitized audit log.
   - Protection walkthrough reflects the actual 5-step gate, honors `prefers-reduced-motion`, includes a Pause/Resume 3D Motion toggle, provides a WebGL-unavailable fallback, and preserves keyboard navigation and `:focus-visible` outlines.
 
+## Phase 2 — HTTP-only extraction evaluation
+
+[`scripts/eval_http_extraction.py`](../scripts/eval_http_extraction.py) provides a separate controlled benchmark using an authenticated, ephemeral localhost-only HTTP oracle trained on the scikit-learn Wine dataset. It supports four teacher/substitute estimator families, random/natural/adaptive query selection, labels-only versus class-probability outputs, optional ordered probability quantization with measured output-shift utility, disjoint holdout scoring, latency, and a data digest. The attack-side function communicates only over HTTP and the report excludes query rows. This does not replace or validate the older `/api/run` synthetic simulator; it measures extraction utility and cost, not defense effectiveness. See [`http-extraction-evaluation.md`](http-extraction-evaluation.md).
+
 ## Inspiration and reuse boundaries
 
 The literature review references [Steal-ML](https://github.com/ftramer/Steal-ML), [PRADA](https://github.com/SSGAalto/prada-protecting-against-dnn-model-stealing-attacks) (Apache-2.0), [Knockoff Nets](https://github.com/tribhuvanesh/knockoffnets), and [ART](https://github.com/Trusted-AI/adversarial-robustness-toolbox) (MIT). ModelGuard does not vendor or copy code from those repositories; its tabular nearest-neighbor/distribution monitor is a clean-room adaptation scoped to tabular feature vectors.

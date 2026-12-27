@@ -235,6 +235,11 @@ r = requests.post("http://127.0.0.1:8000/gateway/predict", json={"features": [..
                     <input id="api-access-key" type="password" autocomplete="off" placeholder="Paste key">
                     <button id="save-api-key" type="button">USE</button>
                   </div>
+                  <div class="key-entry operator-key-entry">
+                    <label class="sr-only" for="operator-access-key">Operator key</label>
+                    <input id="operator-access-key" type="password" autocomplete="off" placeholder="Operator key (policy changes)">
+                    <button id="save-operator-key" type="button">SET OPERATOR</button>
+                  </div>
                 </div>
               </details>
             </div>
@@ -362,6 +367,7 @@ r = requests.post("http://127.0.0.1:8000/gateway/predict", json={"features": [..
               <label class="toggle"><input type="checkbox" id="confidence" checked aria-label="Hide confidence numbers"><span></span></label>
             </div>
             <div class="policy-foot"><span><i></i> SAFETY SWITCHES ACTIVE</span><span id="risk-state">NO ALERTS</span></div>
+            <p id="policy-access-note" class="policy-access-note">Read only: set operator credentials to change policy.</p>
           </article>
         </section>
 

@@ -42,6 +42,22 @@ def fit(rows: list[tuple[list[float], int]], steps: int = 1400, rate: float = 0.
     return w
 
 
+def fit_soft(rows: list[tuple[list[float], float]], steps: int = 1400, rate: float = 0.28, l2: float = 0.001) -> list[float]:
+    """Fit the logistic substitute to probability targets returned by the oracle."""
+    w = [0.0] * 5
+    n = max(1, len(rows))
+    for _ in range(steps):
+        grad = [0.0] * 5
+        for x, target in rows:
+            xx = [1.0] + x
+            err = sigmoid(sum(a * b for a, b in zip(w, xx))) - float(target)
+            for j, value in enumerate(xx):
+                grad[j] += err * value
+        for j in range(5):
+            w[j] -= rate * (grad[j] / n + l2 * w[j])
+    return w
+
+
 def prob(w: list[float], x: list[float]) -> float:
     return sigmoid(w[0] + sum(a * b for a, b in zip(w[1:], x)))
 
@@ -219,10 +235,17 @@ class ResearchSandbox:
                 peak_score = max(peak_score, score)
                 if detector_enabled and detection_delay is None and score >= threshold:
                     detection_delay = i + 1
+                    if self.state["policy"].get("block_flagged"):
+                        allowed = i + 1
+                        break
 
-        # Fit substitute ONLY on returned teacher API labels
-        sub_rows = [(x, y) for (x, _), (y, _) in zip(queried, responses)]
-        sub = fit(sub_rows, steps=600, rate=0.25)
+        # Fit only from signals exposed to the client, never the hidden teacher model.
+        if self.state["policy"]["confidence"]:
+            soft_rows = [(x, response_p) for (x, _), (_, response_p) in zip(queried, responses) if response_p is not None]
+            sub = fit_soft(soft_rows, steps=600, rate=0.25)
+        else:
+            sub_rows = [(x, y) for (x, _), (y, _) in zip(queried, responses)]
+            sub = fit(sub_rows, steps=600, rate=0.25)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
 
         fidelity = sum(predict(sub, x) == predict(self.teacher, x) for x, _ in self.holdout) / len(self.holdout)
@@ -258,9 +281,10 @@ class ResearchSandbox:
         self.state["events"] = self.state["events"][:8]
 
         action = (
-            "throttled by session quota"
-            if allowed < budget and strategy != "low_rate"
-            else ("flagged by benign-calibrated monitor" if flagged else "not flagged under calibrated threshold")
+            "blocked by benign-calibrated monitor"
+            if flagged and self.state["policy"].get("block_flagged")
+            else ("throttled by session quota" if allowed < budget and strategy != "low_rate"
+                  else ("flagged by benign-calibrated monitor" if flagged else "not flagged under calibrated threshold"))
         )
         return {
             "run_id": run_id,
@@ -280,6 +304,11 @@ class ResearchSandbox:
             "action": action,
             "strategy": strategy,
             "confidence_returned": self.state["policy"]["confidence"],
+            "substitute_training_signal": "probabilities" if self.state["policy"]["confidence"] else "labels",
+            "raw_query_responses": [
+                {"label": label, **({"probability": score} if score is not None else {})}
+                for label, score in responses
+            ],
             "feature_names": FEATURES,
             "disclaimer": (
                 "Isolated synthetic baseline only (not your uploaded model). "

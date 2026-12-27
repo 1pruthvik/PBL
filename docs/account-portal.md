@@ -7,7 +7,7 @@ Open `/account.html` from the local ModelGuard site. The link is also in the mai
 - Lets a person create a local account and sign in with an email and password.
 - Shows two demo entries: a synthetic student-outcome classifier and an illustrative price formula. The price example is not trained market data or financial advice.
 - Lets a signed-in account submit features to those demo models.
-- Applies SQLite-backed rolling 24-hour and one-minute request limits per account. Defaults are 40 per rolling day and 12 per minute; set `MODELGUARD_ACCOUNT_DAILY_QUERIES` and `MODELGUARD_ACCOUNT_MINUTE_QUERIES` to change them. A shared rolling daily budget is also applied across accounts from the same observed source address; only a hashed source reference is persisted.
+- Applies SQLite-backed rolling 24-hour and one-minute request limits per account. Defaults are 40 per rolling day and 12 per minute; set `MODELGUARD_ACCOUNT_DAILY_QUERIES` and `MODELGUARD_ACCOUNT_MINUTE_QUERIES` to change them. A distinct shared-origin cap defaults to 200/day (`MODELGUARD_ORIGIN_DAILY_QUERIES`, must be at least the account cap), and a global model cap defaults to 10,000/day (`MODELGUARD_MODEL_DAILY_QUERIES`). Only a hashed source reference is persisted.
 - Uses an in-memory input-pattern monitor. High repeated or tightly clustered query patterns can place an account in a reversible `review` hold. An alert is not proof of extraction and may be a false positive.
 - Provides an operator review queue. With `MODELGUARD_ADMIN_KEY` configured on the server, an operator can set an account to `active`, `review`, or `suspended`. Restoring to active clears that account's sessions, so it must sign in again.
 
