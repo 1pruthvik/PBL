@@ -63,7 +63,7 @@ This is a local prototype, not a production identity or billing service: no emai
 
 ## Isolated extraction study & monitoring
 
-The extraction study (`GET /api/state`, `POST /api/run`, `POST /api/policy`, `POST /api/reset`) runs **only** against the project's isolated synthetic 4-feature logistic regression teacher and held-out synthetic split—never against your uploaded model. When `MODELGUARD_API_KEY` is configured, state/run/reset require its bearer token; policy changes require `MODELGUARD_ADMIN_KEY` or an active admin-role session. The current research simulator is still under remediation: its strategy labels, output modes, substitute families, and enforcement behavior are not yet a valid API-only extraction benchmark. Do not interpret its existing numbers as measured defense effectiveness.
+The existing UI study (`GET /api/state`, `POST /api/run`, `POST /api/policy`, `POST /api/reset`) remains an isolated synthetic demo and its numbers are not the API-only benchmark. A separate reproducible local-only benchmark is available as [`scripts/eval_http_extraction.py`](scripts/eval_http_extraction.py): it trains an owned teacher on scikit-learn's licensed Wine dataset and exposes predictions only through a temporary authenticated loopback HTTP API. It reports substitute fidelity and task quality on a disjoint holdout. See [`docs/http-extraction-evaluation.md`](docs/http-extraction-evaluation.md) for the protocol and limitations. Do not attack third-party endpoints or interpret this controlled benchmark as evidence of defense effectiveness.
 
 ## Local endpoints
 
