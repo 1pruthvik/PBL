@@ -48,6 +48,9 @@ class GuidedCopyDemoApiTests(unittest.TestCase):
                 self.assertTrue(result["guard_active"])
                 self.assertIsInstance(result["protection_on"]["queries_answered"], int)
                 self.assertIsInstance(result["protection_off"]["queries_answered"], int)
+                self.assertIsInstance(result["protection_on"]["original_model_accuracy_pct"], (int, float))
+                self.assertIsInstance(result["protection_on"]["surrogate_accuracy_pct"], (int, float))
+                self.assertEqual(result["protection_on"]["surrogate_training_source"], "local model API responses only")
                 self.assertFalse(result["protection_off"]["stopped"])
                 if scenario == "honest":
                     self.assertIsNone(result["protection_on"]["copy_agreement_pct"])

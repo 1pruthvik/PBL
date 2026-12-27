@@ -89,8 +89,11 @@
       <h2 id="step-result-title">What happened</h2>
       <p class="result-headline" id="result-headline" role="status" aria-live="polite"></p>
       <div class="result-grid" aria-label="Results from the selected run">
-        <div class="result-measure"><strong id="result-answered">—</strong><span>Questions answered</span></div>
-        <div class="result-measure"><strong id="result-agreement">—</strong><span>How often the copy agrees</span></div>
+        <div class="result-measure"><strong id="result-original-accuracy">—</strong><span>Original model accuracy</span></div>
+        <div class="result-measure"><strong id="result-surrogate-accuracy">—</strong><span>Surrogate model accuracy</span></div>
+        <div class="result-measure"><strong id="result-agreement">—</strong><span>Agreement with original model</span></div>
+        <div class="result-measure"><strong id="result-answered">—</strong><span>API queries answered</span></div>
+        <div class="result-measure"><strong id="result-trained-from-api">—</strong><span>Surrogate training source</span></div>
         <div class="result-measure"><strong id="result-stopped">—</strong><span>Was this request pattern stopped?</span></div>
       </div>
       <div class="comparison" aria-label="Comparison of protection on and off">

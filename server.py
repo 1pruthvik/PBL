@@ -473,6 +473,9 @@ def _run_isolated_demo_once(scenario: str, protected: bool) -> dict:
         "stopped": stopped,
         "flagged": bool(result["flagged"]),
         "copy_agreement_pct": None if scenario == "honest" else result["fidelity"],
+        "original_model_accuracy_pct": result["teacher_accuracy"],
+        "surrogate_accuracy_pct": result["substitute_accuracy"],
+        "surrogate_training_source": "local model API responses only",
         "detection_delay": result["detection_delay"],
         "action": result["action"],
     }
