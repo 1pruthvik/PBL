@@ -90,6 +90,12 @@ python export_model.py --demo-pytorch-stock
 ## Tests
 
 ```bash
+# Runtime + core tests only (minimal requirements.txt)
+pip install -r requirements.txt
+
+# Full test suite including offline exporter tests (adds scikit-learn and torch)
+pip install -r requirements-dev.txt
+
 python -m unittest discover -s tests -v
 ```
 
