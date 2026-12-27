@@ -1,0 +1,50 @@
+# Render Blueprint for ModelGuard — SINGLE-INSTANCE PUBLIC TEST PILOT ONLY
+# NOTE: A Render Persistent Disk requires a paid instance plan (not Free tier).
+# SQLite on one disk is ONLY suitable for a single-instance pilot — NOT horizontal
+# scaling or durable production multi-user traffic. Do not deploy without review.
+
+services:
+  - type: web
+    name: modelguard-pilot
+    runtime: python
+    plan: starter
+    region: oregon
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: python server.py
+    healthCheckPath: /api/health
+    autoDeploy: false
+    disk:
+      name: modelguard-data
+      mountPath: /var/data
+      sizeGB: 2
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: MODELGUARD_ENV
+        value: production
+      - key: MODELGUARD_HOST
+        value: 0.0.0.0
+      - key: MODELGUARD_COOKIE_SECURE
+        value: "true"
+      - key: MODELGUARD_TRUST_PROXY
+        value: "true"
+      - key: MODELGUARD_LOG_FEATURES
+        value: "false"
+      - key: MODELGUARD_DB_PATH
+        value: /var/data/instance/accounts.sqlite3
+      - key: MODELGUARD_MODEL_STORE
+        value: /var/data/modelguard-models
+      - key: MODELGUARD_API_KEY
+        generateValue: true
+      - key: MODELGUARD_ADMIN_KEY
+        generateValue: true
+      - key: MODELGUARD_ACCOUNT_DAILY_QUERIES
+        value: "40"
+      - key: MODELGUARD_ACCOUNT_MINUTE_QUERIES
+        value: "12"
+      - key: MODELGUARD_RPM
+        value: "120"
+      - key: MODELGUARD_TEXT_CROSS_ACCOUNT
+        value: "false"
+      - key: MODELGUARD_PROBABILITY_FIELD
+        value: ""

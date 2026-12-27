@@ -61,18 +61,36 @@
         <aside class="card usage-card">
           <p class="eyebrow">FAIR-USE LIMITS</p><h2>Usage &amp; review</h2>
           <div class="quota"><strong id="remaining-count">—</strong><span>requests left in the last 24 hours</span></div>
-          <p>Prototype caps: <b>40 requests per rolling day</b> and <b>12 per minute</b> per account (server settings can change these).</p>
+          <p id="quota-summary">Loading configured account limits…</p>
           <p id="review-status" class="status-box">Your activity is not proof of identity or misuse. Alerts are only signals for review.</p>
+          <div id="appeal-box" class="appeal-box" style="margin-top:1rem;">
+            <h3>Request a review / appeal</h3>
+            <p class="subtle">Think a hold or warning was a false alarm? Send a short note for an operator to review.</p>
+            <form id="appeal-form">
+              <textarea id="appeal-message" name="message" rows="3" minlength="10" maxlength="1000" placeholder="Explain your intended use or why you think this flag is mistaken…" style="width:100%;box-sizing:border-box;margin-bottom:0.5rem;" required></textarea>
+              <button id="appeal-submit" class="button secondary" type="submit">Submit review request</button>
+            </form>
+            <p id="appeal-feedback" class="message" role="status" aria-live="polite"></p>
+            <ul id="appeal-list" class="event-list"></ul>
+          </div>
           <h3>Recent account events</h3><ul id="event-list" class="event-list"></ul>
         </aside>
       </div>
       <section class="card operator-card">
         <details>
-          <summary>Operator review tools (server key required)</summary>
-          <p class="subtle">Set <code>MODELGUARD_ADMIN_KEY</code> on the server. Only authorized operators should use this section. Restoring an account clears its active sessions and the in-memory query window; the user signs in again.</p>
-          <div class="operator-controls"><label>Operator key<input id="admin-key" type="password" autocomplete="off"></label><button id="load-review" class="button secondary" type="button">Load accounts</button></div>
+          <summary>Operator review tools (admin role or server key required)</summary>
+          <p class="subtle">Sign in with an <code>admin</code> account or supply <code>MODELGUARD_ADMIN_KEY</code>. Restoring or suspending an account revokes its active sessions and logs your operator identity in the audit trail.</p>
+          <div class="operator-controls">
+            <label>Operator key (optional if signed in as admin)<input id="admin-key" type="password" autocomplete="off"></label>
+            <button id="load-review" class="button secondary" type="button">Load accounts &amp; appeals</button>
+          </div>
           <div id="admin-message" class="message" role="status"></div>
+          <h3>Accounts</h3>
           <div id="admin-list" class="admin-list"></div>
+          <h3 style="margin-top:1.25rem;">Open &amp; recent appeals</h3>
+          <div id="admin-appeals" class="admin-list"></div>
+          <h3 style="margin-top:1.25rem;">Operator audit trail</h3>
+          <ul id="admin-audit" class="event-list"></ul>
         </details>
       </section>
     </section>

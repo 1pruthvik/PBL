@@ -1,0 +1,10 @@
+# Core Stage 2 dependencies (pinned to verified versions in this environment)
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.1.0
+
+# Optional ONNX inference, text tokenizer, & export dependencies
+numpy==2.2.6
+onnx==1.22.0
+onnxruntime==1.28.0
+tokenizers==0.22.2
+huggingface_hub==0.36.2
