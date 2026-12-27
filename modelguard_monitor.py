@@ -304,6 +304,10 @@ class ProtectedTrafficMonitor:
     def reset(self) -> None:
         self._windows.clear()
 
+    def forget(self, client: str) -> None:
+        """Clear one client's in-memory query window after an operator review."""
+        self._windows.pop(client, None)
+
     def observe(self, client: str, features: list[float], rpm_ratio: float = 0.0) -> dict[str, Any]:
         window = self._windows.setdefault(client, [])
         window.append([float(v) for v in features])

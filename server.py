@@ -14,10 +14,12 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit
 
+from modelguard_accounts import AccountStore
 from modelguard_models import (
     ONNX_AVAILABLE,
     ONNX_VERSION,
@@ -70,6 +72,10 @@ MAX_FEATURES = _parse_int_env("MODELGUARD_MAX_FEATURES", 128, 1, 1024)
 protected_rpm = _parse_int_env("MODELGUARD_RPM", 120, 1, 6000)
 LOG_FEATURES = _parse_bool_env("MODELGUARD_LOG_FEATURES", False)
 API_KEY = os.environ.get("MODELGUARD_API_KEY", "")
+ACCOUNT_ADMIN_KEY = os.environ.get("MODELGUARD_ADMIN_KEY", "")
+ACCOUNT_DAILY_QUERY_LIMIT = _parse_int_env("MODELGUARD_ACCOUNT_DAILY_QUERIES", 40, 1, 10000)
+ACCOUNT_MINUTE_QUERY_LIMIT = _parse_int_env("MODELGUARD_ACCOUNT_MINUTE_QUERIES", 12, 1, 600)
+ACCOUNT_COOKIE_SECURE = _parse_bool_env("MODELGUARD_COOKIE_SECURE", False)
 SERVER_PORT = _parse_int_env("PORT", 8000, 1, 65535)
 GATEWAY_MAX_REQUEST_BYTES = _parse_int_env("MODELGUARD_MAX_REQUEST_BYTES", 5_000_000, 10_000, 20_000_000)
 GATEWAY_MAX_RESPONSE_BYTES = _parse_int_env("MODELGUARD_MAX_RESPONSE_BYTES", 20_000_000, 10_000, 50_000_000)
@@ -185,6 +191,21 @@ if MODEL_FILE.exists():
         active_model = default_model
         active_session = None
         startup_warning = f"Persisted model could not be reloaded ({exc}); reverted to demo teacher."
+
+ACCOUNT_STORE = AccountStore(
+    INSTANCE_DIR / "accounts.sqlite3",
+    daily_limit=ACCOUNT_DAILY_QUERY_LIMIT,
+    minute_limit=ACCOUNT_MINUTE_QUERY_LIMIT,
+)
+account_traffic_monitor = ProtectedTrafficMonitor()
+account_monitor_lock = threading.Lock()
+account_auth_windows: dict[str, list[float]] = {}
+account_auth_lock = threading.Lock()
+account_demo_formula, account_demo_formula_session = _validate_model_with_session(
+    json.loads((ROOT / "examples" / "stock_price_linear.json").read_text(encoding="utf-8")),
+    max_model_bytes=LINEAR_MAX_BYTES,
+    max_features=MAX_FEATURES,
+)
 
 state_lock = threading.Lock()
 protected_stats = {"requests": 0, "blocked": 0, "alerts": 0, "unauthorized": 0, "validation_errors": 0, "last_request": None}
@@ -382,8 +403,98 @@ class Handler(BaseHTTPRequestHandler):
         token = supplied[7:] if supplied.startswith("Bearer ") else ""
         return bool(token) and hmac.compare_digest(token, API_KEY)
 
+    def _account_token(self) -> str | None:
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+            morsel = cookie.get("mg_session")
+            return morsel.value if morsel else None
+        except Exception:
+            return None
+
+    def _account_user(self) -> dict | None:
+        return ACCOUNT_STORE.get_session(self._account_token())
+
+    def _account_origin_ok(self) -> bool:
+        if self.headers.get("Sec-Fetch-Site", "").lower() == "cross-site":
+            return False
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        try:
+            parts = urlsplit(origin)
+            host = self.headers.get("Host", "").lower()
+            return parts.netloc.lower() == host and parts.scheme in ("http", "https")
+        except ValueError:
+            return False
+
+    def _account_auth_rate_limited(self, client: str) -> bool:
+        now = time.monotonic()
+        with account_auth_lock:
+            attempts = [t for t in account_auth_windows.get(client, []) if now - t < 60]
+            if len(attempts) >= 10:
+                account_auth_windows[client] = attempts
+                return True
+            attempts.append(now)
+            account_auth_windows[client] = attempts
+            if len(account_auth_windows) > 2048:
+                for key in list(account_auth_windows)[:512]:
+                    account_auth_windows.pop(key, None)
+            return False
+
+    def _session_cookie(self, token: str, max_age: int = 43_200) -> str:
+        cookie = f"mg_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}"
+        if ACCOUNT_COOKIE_SECURE:
+            cookie += "; Secure"
+        return cookie
+
+    def _admin_authorized(self) -> bool:
+        if not ACCOUNT_ADMIN_KEY:
+            self.send(503, {"error": "operator review is disabled; set MODELGUARD_ADMIN_KEY on the server"})
+            return False
+        supplied = self.headers.get("Authorization", "")
+        token = supplied[7:] if supplied.startswith("Bearer ") else ""
+        if not token or not hmac.compare_digest(token, ACCOUNT_ADMIN_KEY):
+            self.send(401, {"error": "valid operator key required"})
+            return False
+        return True
+
     def do_GET(self) -> None:
         path = urlparse(self.path).path
+        if path == "/api/account/models":
+            self.send(200, {"models": [
+                {"id": "student-outcome-demo", "name": "Student Outcome Demo", "task": "classification",
+                 "description": "A small synthetic teaching example; not a real student assessment tool.",
+                 "feature_names": FEATURES, "examples": [0.68, 0.54, 0.48, 0.55], "minimum": 0, "maximum": 1},
+                {"id": "illustrative-price-formula", "name": "Sample Price Formula", "task": "regression",
+                 "description": "An illustrative arithmetic example only; it is not trained market data or financial advice.",
+                 "feature_names": account_demo_formula["feature_names"], "examples": account_demo_formula["example_input"],
+                 "minimum": None, "maximum": None},
+            ], "note": "Demo catalog only. Owner-uploaded private models are not exposed in this user portal."})
+            return
+
+        if path == "/api/account/me":
+            user = self._account_user()
+            if not user:
+                self.send(200, {"user": None})
+            else:
+                self.send(200, {"user": ACCOUNT_STORE.profile(user["id"])})
+            return
+
+        if path == "/api/account/events":
+            user = self._account_user()
+            if not user:
+                self.send(401, {"error": "Sign in to view account activity."})
+                return
+            self.send(200, {"events": ACCOUNT_STORE.events(user["id"])})
+            return
+
+        if path == "/api/admin/accounts":
+            if not self._admin_authorized():
+                return
+            self.send(200, {"accounts": ACCOUNT_STORE.admin_accounts()})
+            return
+
         if path == "/api/state":
             with state_lock:
                 payload = {
@@ -483,6 +594,9 @@ class Handler(BaseHTTPRequestHandler):
         global active_model, active_session
         path = urlparse(self.path).path
         client = self.client_address[0] if self.client_address else "local-client"
+        if path.startswith("/api/account/") and not self._account_origin_ok():
+            self.send(403, {"error": "cross-site account request rejected"})
+            return
 
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -492,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
         if length < 0:
             self.send(400, {"error": "invalid Content-Length header"})
             return
-        body_limit = GATEWAY_MAX_REQUEST_BYTES if path == "/gateway/predict" else MODEL_MAX_BYTES
+        body_limit = 65_536 if path.startswith("/api/account/") or path == "/api/admin/account-status" else (GATEWAY_MAX_REQUEST_BYTES if path == "/gateway/predict" else MODEL_MAX_BYTES)
         if length > body_limit:
             self.send(413, {"error": f"Request payload exceeds the {body_limit:,} byte limit"})
             return
@@ -540,6 +654,94 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(raw_body or b"{}")
         except Exception:
             self.send(400, {"error": "invalid JSON"})
+            return
+
+        if path in ("/api/account/register", "/api/account/login", "/api/account/logout", "/api/account/predict", "/api/admin/account-status") and not isinstance(data, dict):
+            self.send(422, {"error": "request body must be a JSON object"})
+            return
+
+        if path in ("/api/account/register", "/api/account/login"):
+            if self._account_auth_rate_limited(client):
+                self.send(429, {"error": "Too many sign-in attempts. Wait a minute and try again."})
+                return
+            try:
+                if path.endswith("register"):
+                    user, token = ACCOUNT_STORE.register(data.get("name"), data.get("email"), data.get("password"))
+                    event_status = 201
+                else:
+                    user, token = ACCOUNT_STORE.login(data.get("email"), data.get("password"))
+                    event_status = 200
+                self.send(event_status, {"user": ACCOUNT_STORE.profile(user["id"])}, extra_headers={"Set-Cookie": self._session_cookie(token)})
+            except ValueError as exc:
+                self.send(400, {"error": str(exc)})
+            return
+
+        if path == "/api/account/logout":
+            ACCOUNT_STORE.logout(self._account_token())
+            self.send(200, {"ok": True}, extra_headers={"Set-Cookie": self._session_cookie("", 0)})
+            return
+
+        if path == "/api/account/predict":
+            user = self._account_user()
+            if not user:
+                self.send(401, {"error": "Sign in before using a model."})
+                return
+            if user["status"] != "active":
+                message = "This account is waiting for a person to review recent activity." if user["status"] == "review" else "This account is temporarily suspended. Contact the project operator."
+                self.send(403, {"error": message, "account_status": user["status"], "review_reason": user.get("review_reason")})
+                return
+            model_id = data.get("model_id")
+            features_in = data.get("features")
+            if model_id not in ("student-outcome-demo", "illustrative-price-formula"):
+                self.send(422, {"error": "Choose a model from the demo catalog."})
+                return
+            if not isinstance(features_in, list) or len(features_in) > MAX_FEATURES or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in features_in):
+                self.send(422, {"error": "Enter a list of finite numeric feature values."})
+                return
+            model_ref = default_model if model_id == "student-outcome-demo" else account_demo_formula
+            session_ref = None if model_id == "student-outcome-demo" else account_demo_formula_session
+            try:
+                result = _infer_with_active(features_in, model_ref, session_ref)
+            except ValueError as exc:
+                self.send(422, {"error": str(exc)})
+                return
+            allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id)
+            if not allowed:
+                code = 429 if reason in ("daily_limit", "minute_limit") else 403
+                detail = "Your rolling 24-hour demo limit is reached." if reason == "daily_limit" else ("Please slow down and retry shortly." if reason == "minute_limit" else "Account access is not active.")
+                self.send(code, {"error": detail, "reason": reason, "queries_remaining": remaining})
+                return
+            with account_monitor_lock:
+                monitor = account_traffic_monitor.observe(user["id"], [float(v) for v in features_in])
+                if monitor["alert"]:
+                    ACCOUNT_STORE.flag_review(user["id"], monitor.get("reason") or "Unusual repeated-query pattern")
+                    account_traffic_monitor.forget(user["id"])
+            if monitor["alert"]:
+                self.send(403, {"error": "Repeated or tightly clustered queries triggered a temporary review hold. This can be a false alarm; an operator can restore access.", "account_status": "review", "review_reason": monitor.get("reason"), "monitor_score": monitor.get("score")})
+                return
+            self.send(200, {"model_id": model_id, "model_name": model_ref["name"], "prediction": result,
+                            "queries_remaining": remaining, "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
+                            "monitoring_note": "Usage patterns are checked; alerts are not proof of misuse."})
+            return
+
+        if path == "/api/admin/account-status":
+            if not self._admin_authorized():
+                return
+            account_id = str(data.get("account_id", ""))
+            status = str(data.get("status", ""))
+            note = str(data.get("note", ""))
+            try:
+                updated = ACCOUNT_STORE.set_status(account_id, status, note)
+            except ValueError as exc:
+                self.send(422, {"error": str(exc)})
+                return
+            if not updated:
+                self.send(404, {"error": "account not found"})
+                return
+            if status == "active":
+                with account_monitor_lock:
+                    account_traffic_monitor.forget(account_id)
+            self.send(200, {"ok": True, "account_id": account_id, "status": status})
             return
 
         if path == "/api/mock-upstream":
