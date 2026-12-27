@@ -132,7 +132,10 @@
     if (!selected || !Number.isInteger(selected.queries_answered)) throw new Error('The selected test did not return a valid question count.');
     setText('result-headline', sentenceFor(selected, protectionOn));
     setText('result-answered', String(selected.queries_answered));
-    setText('result-agreement', scenario === 'honest' ? 'Not measured' : displayPercent(selected.copy_agreement_pct));
+    setText('result-original-accuracy', displayPercent(selected.original_model_accuracy_pct));
+    setText('result-surrogate-accuracy', displayPercent(selected.surrogate_accuracy_pct));
+    setText('result-agreement', displayPercent(selected.copy_agreement_pct));
+    setText('result-trained-from-api', selected.surrogate_training_source === 'local model API responses only' ? 'Yes — local API responses only' : 'Not reported');
     setText('result-stopped', selected.stopped ? 'Yes, paused' : 'No');
     setText('count-on', `${protectedRun.queries_answered} answered`);
     setText('count-off', `${unprotectedRun.queries_answered} answered`);
