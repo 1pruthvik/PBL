@@ -20,6 +20,9 @@ from pathlib import Path
 from urllib.parse import urlparse, urlsplit
 
 from modelguard_accounts import AccountStore
+from modelguard_detector import Config as GuardConfig, ModelGuardMonitor, MonitorAdapter
+from modelguard_guard_store import GuardReviewStore
+from modelguard_student_data import DEFAULT_DATASET, StudentResearchSandbox
 from modelguard_models import (
     ONNX_AVAILABLE,
     ONNX_VERSION,
@@ -33,7 +36,7 @@ from modelguard_models import (
     validate_model as _validate_model_with_session,
     validate_onnx_model,
 )
-from modelguard_monitor import FEATURES, ProtectedTrafficMonitor, ResearchSandbox, prob
+from modelguard_monitor import FEATURES, fit, prob
 from modelguard_model_registry import MODEL_REGISTRY
 from modelguard_output_defense import OrderedProbabilityQuantizer, ProbabilityVectorError
 from modelguard_text_monitor import TextTrafficMonitor
@@ -117,6 +120,18 @@ if IS_PRODUCTION:
         raise ValueError("MODELGUARD_ADMIN_KEY must be set in production (MODELGUARD_ENV=production)")
     if LOG_FEATURES:
         raise ValueError("MODELGUARD_LOG_FEATURES must be false in production")
+GUARD_KEY_RAW = os.environ.get("MODELGUARD_GUARD_KEY", "").strip()
+if IS_PRODUCTION and len(GUARD_KEY_RAW.encode("utf-8")) < 32:
+    raise ValueError("MODELGUARD_GUARD_KEY must be set to a separate secret of at least 32 bytes in production")
+GUARD_KEY = GUARD_KEY_RAW.encode("utf-8") if len(GUARD_KEY_RAW.encode("utf-8")) >= 32 else secrets.token_bytes(32)
+GUARD_DB_RAW = os.environ.get("MODELGUARD_GUARD_DB", "").strip()
+GUARD_DB_PATH = GUARD_DB_RAW or ":memory:"
+GUARD_ORIGIN_DISTINCT_LIMIT = _parse_int_env("MODELGUARD_GUARD_ORIGIN_MAX_DISTINCT", 2000, 501, 100000)
+GUARD_HOLD_SECONDS = _parse_int_env("MODELGUARD_GUARD_HOLD_SECONDS", 900, 60, 86400)
+GUARD_BENIGN_FILE = os.environ.get("MODELGUARD_BENIGN_FILE", "").strip()
+STUDENT_DATA_FILE = os.environ.get("MODELGUARD_STUDENT_DATA", "").strip() or str(DEFAULT_DATASET)
+if IS_PRODUCTION and not GUARD_BENIGN_FILE:
+    raise ValueError("MODELGUARD_BENIGN_FILE must point to calibration rows in production")
 RISK_WARN_SCORE = _parse_float_env("MODELGUARD_RISK_WARN_SCORE", 0.35, 0.0, 2.0)
 RISK_THROTTLE_SCORE = _parse_float_env("MODELGUARD_RISK_THROTTLE_SCORE", 0.50, 0.0, 2.0)
 RISK_REVIEW_SCORE = _parse_float_env("MODELGUARD_RISK_REVIEW_SCORE", 0.65, 0.0, 2.0)
@@ -195,18 +210,20 @@ def validate_model(spec: object) -> dict:
     return clean
 
 
-sandbox = ResearchSandbox()
+if GUARD_DB_PATH != ":memory:":
+    Path(GUARD_DB_PATH).expanduser().parent.mkdir(parents=True, exist_ok=True)
+sandbox = StudentResearchSandbox(STUDENT_DATA_FILE, key=GUARD_KEY, db_path=GUARD_DB_PATH)
 teacher = sandbox.teacher
 holdout = sandbox.holdout
 train = sandbox.train
 teacher_acc = sandbox.teacher_acc
 state = sandbox.state
-state["policy"]["block_flagged"] = False
-traffic_monitor = ProtectedTrafficMonitor()
+state["policy"]["block_flagged"] = bool(GUARD_BENIGN_FILE or IS_PRODUCTION)
+traffic_monitor = None
 
 default_model = {
     "format": "modelguard.local.teacher.v1",
-    "name": "Synthetic student-outcome · Logistic Regression",
+    "name": "UCI Student Performance · Logistic Regression (G3 pass label)",
     "task": "binary_classification",
     "output_name": "prediction",
     "feature_names": FEATURES,
@@ -215,12 +232,12 @@ default_model = {
     "feature_means": [0.0] * len(FEATURES),
     "feature_scales": [1.0] * len(FEATURES),
     "example_input": [0.5] * len(FEATURES),
-    "model_id": "local-teacher",
+    "model_id": sandbox.model_id,
     "output_schema": {
         "task": "binary_classification",
         "primary_field": "label",
         "fields": ["label", "confidence (policy-controlled)"],
-        "classes": ["May need support", "Likely to perform well"],
+        "classes": ["At risk of not passing", "Likely to pass (G3 >= 10)"],
         "has_confidence": True,
     },
 }
@@ -276,7 +293,8 @@ try:
             )
 except Exception:
     pass
-account_traffic_monitor = ProtectedTrafficMonitor()
+traffic_monitor = None
+account_traffic_monitor = None
 account_monitor_lock = threading.Lock()
 text_traffic_monitor = TextTrafficMonitor(
     warn_score=TEXT_WARN_SCORE,
@@ -291,6 +309,83 @@ account_demo_formula, account_demo_formula_session = _validate_model_with_sessio
     max_model_bytes=LINEAR_MAX_BYTES,
     max_features=MAX_FEATURES,
 )
+
+GUARD_REVIEW_DB_RAW = os.environ.get("MODELGUARD_GUARD_REVIEW_DB", "").strip()
+GUARD_REVIEW_DB = GUARD_REVIEW_DB_RAW or GUARD_DB_PATH
+if GUARD_REVIEW_DB != ":memory:":
+    Path(GUARD_REVIEW_DB).expanduser().parent.mkdir(parents=True, exist_ok=True)
+guard_review_store = GuardReviewStore(GUARD_REVIEW_DB, GUARD_KEY)
+guard_config = GuardConfig()
+guard_registry = ModelGuardMonitor(
+    key=GUARD_KEY,
+    db_path=GUARD_DB_PATH,
+    config=guard_config,
+    origin_distinct_limit=GUARD_ORIGIN_DISTINCT_LIMIT,
+)
+guard_calibrations: dict[str, list[list[float]]] = {}
+if GUARD_BENIGN_FILE:
+    _calibration_path = Path(GUARD_BENIGN_FILE).expanduser()
+    if not _calibration_path.is_file() or _calibration_path.stat().st_size > 20_000_000:
+        raise ValueError("MODELGUARD_BENIGN_FILE must be a readable JSON file no larger than 20 MB")
+    try:
+        _calibration_document = json.loads(_calibration_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("MODELGUARD_BENIGN_FILE must contain valid JSON") from exc
+    if isinstance(_calibration_document, list):
+        guard_calibrations[default_model["model_id"]] = _calibration_document
+    elif isinstance(_calibration_document, dict):
+        for _model_id, _entry in _calibration_document.items():
+            _rows = _entry.get("rows") if isinstance(_entry, dict) else _entry
+            if not isinstance(_rows, list):
+                raise ValueError(f"calibration entry for {_model_id!r} must be a row array")
+            guard_calibrations[str(_model_id)] = _rows
+    else:
+        raise ValueError("MODELGUARD_BENIGN_FILE must be rows or a model-id-to-rows mapping")
+else:
+    guard_calibrations[default_model["model_id"]] = sandbox.partitions.calibration
+
+
+def _model_probability(spec: dict, session: object, row: list[float]) -> float:
+    if spec["model_id"] == default_model["model_id"]:
+        return prob(teacher, row)
+    if spec.get("task") not in ("binary_classification", "multiclass_classification"):
+        raise ValueError("the extraction guard requires a model-specific classification probability")
+    result = evaluate_uploaded(spec, list(row), session=session)
+    score = result.get("score")
+    if score is None:
+        vector = result.get("probabilities")
+        if isinstance(vector, dict):
+            vector = list(vector.values())
+        if isinstance(vector, list) and vector:
+            score = max(float(value) for value in vector)
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(float(score)) or not 0 <= float(score) <= 1:
+        raise ValueError("model does not expose a finite class probability for guard calibration")
+    return float(score)
+
+
+def ensure_model_guard(spec: dict, session: object | None = None) -> bool:
+    model_id = str(spec.get("model_id", ""))
+    if guard_registry.has_model(model_id):
+        return True
+    rows = guard_calibrations.get(model_id)
+    if rows is None:
+        return False
+    if model_id == default_model["model_id"] and rows == sandbox.partitions.calibration:
+        guard_registry.register_detector(model_id, sandbox.detector)
+    else:
+        guard_registry.register(model_id, rows, lambda row, model=spec, active_session=session: _model_probability(model, active_session, list(row)))
+    return True
+
+
+if not ensure_model_guard(default_model):
+    raise ValueError("built-in model has no dedicated benign calibration")
+if active_model is not default_model:
+    if not ensure_model_guard(active_model) and IS_PRODUCTION:
+        raise ValueError("active production model has no model-specific guard calibration")
+traffic_monitor = MonitorAdapter(guard_registry, scope="api")
+account_traffic_monitor = MonitorAdapter(guard_registry, scope="account")
+if IS_PRODUCTION and not ensure_model_guard(active_model):
+    raise ValueError("production cannot start without calibration matching the active model")
 
 state_lock = threading.Lock()
 protected_stats = {"requests": 0, "blocked": 0, "alerts": 0, "unauthorized": 0, "validation_errors": 0, "last_request": None}
@@ -430,12 +525,12 @@ def _infer_with_active(x: object, model: dict, session: object) -> dict:
         if (
             not isinstance(x, list)
             or len(x) != 4
-            or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in x)
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in x)
         ):
-            raise ValueError("features must be four numeric values between 0 and 1")
+            raise ValueError("features must be four finite numeric values in declared order")
         p = prob(teacher, [float(v) for v in x])
         out: dict = {
-            "label": "Likely to perform well" if p >= 0.5 else "May need support",
+            "label": "Likely to pass" if p >= 0.5 else "At risk of not passing",
             "model": "student-outcome-logistic-regression",
         }
         if state["policy"]["confidence"]:
@@ -680,6 +775,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"appeals": ACCOUNT_STORE.list_appeals()})
             return
 
+        if path == "/api/admin/guard/reviews":
+            if not self._operator_actor():
+                return
+            self.send(200, {"holds": guard_review_store.list_holds(),
+                            "detector": guard_registry.status()})
+            return
+
+        if path == "/api/admin/guard/audit":
+            if not self._operator_actor():
+                return
+            self.send(200, {"events": guard_review_store.audit_entries()})
+            return
+
         if path == "/api/admin/models":
             if not self._operator_actor(allow_model_owner=True):
                 return
@@ -840,11 +948,12 @@ class Handler(BaseHTTPRequestHandler):
                     max_features=MAX_FEATURES,
                     raw_bytes_override=raw_body,
                 )
+                if not ensure_model_guard(uploaded, session) and IS_PRODUCTION:
+                    raise ValueError("upload requires a dedicated benign calibration entry for this model id")
                 with state_lock:
                     save_deployed_model(uploaded, INSTANCE_DIR, MODEL_FILE, ONNX_FILE, raw_onnx_bytes=raw_body)
                     active_model = uploaded
                     active_session = session
-                    traffic_monitor.reset()
                     _record_audit(str(uuid.uuid4())[:12], client, 200, "model_uploaded", model_id=uploaded["model_id"])
                 self.send(200, {"ok": True, "model": model_summary(uploaded), "is_uploaded": True})
             except (ValueError, OSError) as exc:
@@ -857,7 +966,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(400, {"error": "invalid JSON"})
             return
 
-        if path in ("/api/account/register", "/api/account/login", "/api/account/logout", "/api/account/predict", "/api/account/appeal", "/api/admin/account-status", "/api/admin/account-role", "/api/admin/model-access", "/api/admin/appeals/resolve") and not isinstance(data, dict):
+        if path in ("/api/account/register", "/api/account/login", "/api/account/logout", "/api/account/predict", "/api/account/appeal", "/api/admin/account-status", "/api/admin/account-role", "/api/admin/model-access", "/api/admin/appeals/resolve", "/api/admin/guard/reviews") and not isinstance(data, dict):
             self.send(422, {"error": "request body must be a JSON object"})
             return
 
@@ -980,6 +1089,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             model_ref = default_model if model_id == "student-outcome-demo" else account_demo_formula
             session_ref = None if model_id == "student-outcome-demo" else account_demo_formula_session
+            if not ensure_model_guard(model_ref, session_ref) and IS_PRODUCTION:
+                self.send(503, {"error": "This model has no model-specific benign guard calibration; prediction is unavailable in production."})
+                return
             effective_minute = min(ACCOUNT_MINUTE_QUERY_LIMIT, RISK_THROTTLE_MINUTE_LIMIT) if user.get("risk_level") == "throttle" else ACCOUNT_MINUTE_QUERY_LIMIT
             allowed, reason, remaining = ACCOUNT_STORE.consume_query(user["id"], model_id, effective_minute_limit=effective_minute, origin_id=client, origin_daily_limit=ACCOUNT_ORIGIN_DAILY_QUERY_LIMIT, model_daily_limit=ACCOUNT_MODEL_DAILY_QUERY_LIMIT)
             if not allowed:
@@ -988,7 +1100,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(code, {"error": detail, "reason": reason, "queries_remaining": remaining})
                 return
             with account_monitor_lock:
-                monitor = account_traffic_monitor.observe(user["id"], [float(v) for v in features_in])
+                monitor = account_traffic_monitor.observe(
+                    user["id"], [float(v) for v in features_in],
+                    model_id=model_ref["model_id"], origin=client,
+                )
                 score = float(monitor.get("score") or 0.0)
                 if monitor["alert"] or score >= RISK_REVIEW_SCORE:
                     risk_level = "review"
@@ -1018,6 +1133,32 @@ class Handler(BaseHTTPRequestHandler):
                             "queries_remaining": remaining, "daily_limit": ACCOUNT_DAILY_QUERY_LIMIT,
                             "risk_level": risk_level, "risk_note": risk_reason,
                             "monitoring_note": "Usage patterns are checked; alerts are not proof of misuse."})
+            return
+
+        if path == "/api/admin/guard/reviews":
+            actor = self._operator_actor()
+            if not actor:
+                return
+            _, actor_label, _ = actor
+            client_ref = str(data.get("client_ref", ""))
+            action = str(data.get("action", ""))
+            note = str(data.get("note", ""))
+            try:
+                hold, monitor_refs = guard_review_store.operator_action(client_ref, action, actor_label, note)
+            except ValueError as exc:
+                self.send(422, {"error": str(exc)})
+                return
+            if hold is None:
+                self.send(404, {"error": "guard hold not found"})
+                return
+            if monitor_refs:
+                guard_registry.forget_references(monitor_refs)
+            request_id = str(uuid.uuid4())[:12]
+            _record_audit(request_id, client_ref, 200,
+                          "guard_hold_reviewed" if action == "review" else "guard_client_unblocked",
+                          model_id=hold["model_id"], detail=note or action)
+            self.send(200, {"ok": True, "hold": hold, "actor": actor_label,
+                            "detector_history_cleared": bool(monitor_refs)})
             return
 
         if path == "/api/admin/account-status":
@@ -1156,12 +1297,13 @@ class Handler(BaseHTTPRequestHandler):
             if "features" in data and not monitored_schema:
                 self.send(422, {"error": "Gateway feature payload does not match the monitored numeric model schema; use the model's declared feature vector or a route-specific adapter."})
                 return
-            if state["policy"]["pattern_detect"] and monitored_schema:
+            if state["policy"]["pattern_detect"] and monitored_schema and UPSTREAM_IS_MOCK:
                 with state_lock:
                     monitor_result = traffic_monitor.observe(
                         client,
                         [float(value) for value in query_features],
                         rpm_ratio=(protected_rpm - remaining) / max(1, protected_rpm),
+                        model_id=active_model["model_id"],
                     )
                     if monitor_result["alert"]:
                         protected_stats["alerts"] += 1
@@ -1214,7 +1356,6 @@ class Handler(BaseHTTPRequestHandler):
                     delete_deployed_model(MODEL_FILE, ONNX_FILE)
                     active_model = default_model
                     active_session = None
-                    traffic_monitor.reset()
                     _record_audit(str(uuid.uuid4())[:12], client, 200, "model_restored", model_id=default_model["model_id"])
                 self.send(200, {"ok": True, "model": model_summary(default_model)})
             except OSError as exc:
@@ -1231,6 +1372,8 @@ class Handler(BaseHTTPRequestHandler):
                     max_model_bytes=MODEL_MAX_BYTES,
                     max_features=MAX_FEATURES,
                 )
+                if not ensure_model_guard(uploaded, session) and IS_PRODUCTION:
+                    raise ValueError("upload requires a dedicated benign calibration entry for this model id")
                 with state_lock:
                     raw_onnx_arg = (
                         base64.b64decode(data["onnx_base64"].strip())
@@ -1240,7 +1383,6 @@ class Handler(BaseHTTPRequestHandler):
                     save_deployed_model(uploaded, INSTANCE_DIR, MODEL_FILE, ONNX_FILE, raw_onnx_bytes=raw_onnx_arg)
                     active_model = uploaded
                     active_session = session
-                    traffic_monitor.reset()
                     _record_audit(str(uuid.uuid4())[:12], client, 200, "model_uploaded", model_id=uploaded["model_id"])
                 self.send(200, {"ok": True, "model": model_summary(uploaded), "is_uploaded": True})
             except (ValueError, OSError) as exc:
@@ -1277,6 +1419,9 @@ class Handler(BaseHTTPRequestHandler):
             rows = data.get("rows")
             rtol = data.get("rtol", 1e-5)
             atol = data.get("atol", 1e-5)
+            with state_lock:
+                model_ref = active_model
+                session_ref = active_session
             parity_rate_headers: dict[str, str] = {}
             parity_monitor: dict = {"alert": False, "score": 0.0, "reason": None}
             if isinstance(rows, list) and 0 < len(rows) <= 200:
@@ -1302,6 +1447,7 @@ class Handler(BaseHTTPRequestHandler):
                                 client,
                                 [float(value) for value in features],
                                 rpm_ratio=(protected_rpm - remaining) / max(1, protected_rpm),
+                                model_id=model_ref["model_id"],
                             )
                             if parity_monitor["alert"]:
                                 protected_stats["alerts"] += 1
@@ -1312,9 +1458,6 @@ class Handler(BaseHTTPRequestHandler):
                             self.send(429, {"error": "Parity rows blocked by query-pattern protection; no model outputs were produced", "request_id": request_id, "policy_action": "blocked_by_pattern_monitor"}, extra_headers={**parity_rate_headers, "Retry-After": str(reset_after)})
                             return
             try:
-                with state_lock:
-                    model_ref = active_model
-                    session_ref = active_session
                 report = run_parity_check(
                     model_ref,
                     rows,
@@ -1343,6 +1486,16 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/predict":
             request_id = str(uuid.uuid4())[:12]
+            hold, expired_refs = guard_review_store.active_hold(client)
+            if expired_refs:
+                guard_registry.forget_references(expired_refs)
+                with state_lock:
+                    _record_audit(request_id, client, 200, "guard_hold_expired", detail="detector history cleared after hold expiry")
+            if hold is not None:
+                self.send(403, {"error": "This API client is on a temporary reversible review hold.",
+                                "policy_action": "review_hold", "client_ref": hold["client_ref"],
+                                "expires_at": hold["expires"]})
+                return
             allowed, remaining, reset_after = rate_check(client)
             rate_headers = {
                 "X-RateLimit-Limit": str(protected_rpm),
@@ -1369,7 +1522,10 @@ class Handler(BaseHTTPRequestHandler):
             with state_lock:
                 model_ref = active_model
                 session_ref = active_session
-            mon_result = {"alert": False, "score": 0.0, "reason": None}
+            mon_result = {"alert": False, "score": 0.0, "reason": None, "unmonitored": True}
+            if IS_PRODUCTION and not ensure_model_guard(model_ref, session_ref):
+                self.send(503, {"error": "This model has no model-specific guard calibration."})
+                return
             monitored_schema = (
                 isinstance(x, list)
                 and len(x) == len(model_ref.get("feature_names", []))
@@ -1379,13 +1535,21 @@ class Handler(BaseHTTPRequestHandler):
             if state["policy"]["pattern_detect"] and monitored_schema:
                 with state_lock:
                     rpm_ratio = (protected_rpm - remaining) / max(1, protected_rpm)
-                    mon_result = traffic_monitor.observe(client, [float(v) for v in x], rpm_ratio=rpm_ratio)
+                    mon_result = traffic_monitor.observe(
+                        client, [float(v) for v in x], rpm_ratio=rpm_ratio,
+                        model_id=model_ref["model_id"],
+                    )
                     if mon_result["alert"]:
                         protected_stats["alerts"] += 1
                         if state["policy"].get("block_flagged"):
                             protected_stats["blocked"] += 1
+                            monitor_refs = guard_registry.references(
+                                scope="api", client=client, model_id=model_ref["model_id"])
+                            hold = guard_review_store.create_hold(
+                                client, model_ref["model_id"], mon_result.get("reason") or "calibrated extraction signal",
+                                expires_seconds=GUARD_HOLD_SECONDS, monitor_refs=monitor_refs)
                             _record_audit(request_id, client, 429, "blocked_by_pattern_monitor", model_id=model_ref["model_id"], detail=mon_result.get("reason"))
-                            self.send(429, {"error": f"Blocked by query-pattern protection ({mon_result['reason']}). Output not returned.", "request_id": request_id, "policy_action": "blocked_by_pattern_monitor", "monitor_score": mon_result["score"], "retry_after_seconds": reset_after}, extra_headers={**rate_headers, "Retry-After": str(reset_after)})
+                            self.send(429, {"error": "A calibrated query-pattern signal triggered a temporary reversible review hold. It is not a finding of misuse.", "request_id": request_id, "policy_action": "review_hold", "client_ref": hold["client_ref"], "expires_at": hold["expires"], "monitor_signals": mon_result.get("signals", []), "retry_after_seconds": reset_after}, extra_headers={**rate_headers, "Retry-After": str(reset_after)})
                             return
             try:
                 out = _infer_with_active(x, model_ref, session_ref)
