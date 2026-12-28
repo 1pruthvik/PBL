@@ -479,6 +479,7 @@ def _run_isolated_demo_once(scenario: str, protected: bool) -> dict:
         "query_input_scale": result["query_input_scale"],
         "feature_names": result["feature_names"],
         "query_log": result["query_log"],
+        "surrogate_model": result["surrogate_model"],
         "detection_delay": result["detection_delay"],
         "action": result["action"],
     }
@@ -651,6 +652,7 @@ PUBLIC_STATIC_FILES = frozenset({
     "index.html",
     "account.html",
     "protection.html",
+    "surrogate.html",
     "models.html",
     "help.html",
     "static-assets/gltf-assets/RobotExpressive.glb",
@@ -660,6 +662,7 @@ PUBLIC_STATIC_FILES = frozenset({
     "site-nav.js",
     "home.js",
     "copy-test.js",
+    "surrogate-visualizer.js",
     "static-assets/fonts/atkinson-hyperlegible-next-400.woff2",
     "static-assets/fonts/atkinson-hyperlegible-next-700.woff2",
     "static-assets/fonts/OFL.txt",
