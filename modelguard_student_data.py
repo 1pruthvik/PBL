@@ -19,6 +19,9 @@ from modelguard_monitor import fit, fit_soft, predict, prob
 FEATURES = ("age_scaled", "studytime_scaled", "failures_scaled", "absences_scaled")
 SOURCE_FEATURES = ("age", "studytime", "failures", "absences")
 TARGET = "passed"
+SURROGATE_FIT_STEPS = 600
+SURROGATE_LEARNING_RATE = 0.25
+SURROGATE_L2 = 0.001
 SPLIT_FRACTIONS = (0.40, 0.35, 0.125, 0.125)  # train, guard calibration, honest test, attack pool
 DEFAULT_DATASET = Path(__file__).resolve().parent / "data" / "uci-student-performance-por-numeric.csv"
 
@@ -308,13 +311,13 @@ class StudentResearchSandbox:
                 trace_item["label"] = label
                 query_log.append(trace_item)
             if len(queried) >= 8 and (len(queried) % 5 == 0):
-                substitute = fit(queried, steps=600, rate=0.25)
+                substitute = fit(queried, steps=SURROGATE_FIT_STEPS, rate=SURROGATE_LEARNING_RATE, l2=SURROGATE_L2)
         if len(queried) >= 1:
             if self.state["policy"]["confidence"]:
                 soft = [(x, float(p)) for (x, _), (_, p) in zip(queried, responses) if p is not None]
-                substitute = fit_soft(soft, steps=600, rate=0.25)
+                substitute = fit_soft(soft, steps=SURROGATE_FIT_STEPS, rate=SURROGATE_LEARNING_RATE, l2=SURROGATE_L2)
             else:
-                substitute = fit(queried, steps=600, rate=0.25)
+                substitute = fit(queried, steps=SURROGATE_FIT_STEPS, rate=SURROGATE_LEARNING_RATE, l2=SURROGATE_L2)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         fidelity = sum(predict(substitute, x) == predict(self.teacher, x) for x, _ in self.holdout) / len(self.holdout) if substitute else 0.0
         sub_acc = sum(predict(substitute, x) == y for x, y in self.holdout) / len(self.holdout) if substitute else 0.0
@@ -383,4 +386,16 @@ class StudentResearchSandbox:
         if include_query_log:
             payload["query_log"] = query_log
             payload["query_input_scale"] = "normalized to the training-partition min/max range"
+            payload["surrogate_model"] = {
+                "family": "logistic regression",
+                "training_examples": len(queried),
+                "training_signal": "probabilities" if self.state["policy"]["confidence"] else "labels",
+                "fit_algorithm": "batch gradient descent",
+                "fit_steps": SURROGATE_FIT_STEPS,
+                "learning_rate": SURROGATE_LEARNING_RATE,
+                "l2_regularization": SURROGATE_L2,
+                "intercept": float(substitute[0]) if substitute else None,
+                "coefficients": ({name: float(weight) for name, weight in zip(self.feature_names, substitute[1:])}
+                                  if substitute else {}),
+            }
         return payload

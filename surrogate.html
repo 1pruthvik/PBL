@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#FAFAF8">
+  <meta name="description" content="Inspect how ModelGuard builds a surrogate from real local teacher-model query responses.">
+  <title>ModelGuard — Surrogate lab</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/site-nav.js" defer></script>
+  <script src="/surrogate-visualizer.js" defer></script>
+</head>
+<body>
+  <header class="topbar site-header">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">MG</span><span>ModelGuard</span></a>
+    <nav class="site-nav" id="site-navigation" aria-label="Main navigation">
+      <a href="/">Home</a>
+      <a href="/account.html">Try a model</a>
+      <a href="/protection.html">Copy test</a>
+      <a href="/surrogate.html" aria-current="page">Surrogate lab</a>
+      <a href="/models.html">My models</a>
+      <a href="/help.html">Help</a>
+    </nav>
+    <span class="site-status guard-status" id="api-status" role="status" aria-live="polite" data-guard-status data-state="checking">Checking server…</span>
+    <button class="mobile-menu" id="menu" type="button" aria-controls="site-navigation" aria-expanded="false">Menu</button>
+  </header>
+  <main class="page surrogate-page">
+    <div class="copy-heading">
+      <div><h1>Watch a surrogate learn</h1><p>Run the local experiment, then inspect the actual query/answer examples and fitted model returned by the sandbox.</p></div>
+    </div>
+    <section class="surrogate-intro" aria-labelledby="surrogate-intro-title">
+      <h2 id="surrogate-intro-title">What you will see</h2>
+      <div class="surrogate-flow" aria-label="Query responses are used to train a surrogate and then evaluated">
+        <div class="surrogate-flow-step"><b>1. Query teacher</b><span>Input features go to the local demo model.</span></div><span aria-hidden="true">→</span>
+        <div class="surrogate-flow-step"><b>2. Collect answers</b><span>Allowed inputs and returned labels form training pairs.</span></div><span aria-hidden="true">→</span>
+        <div class="surrogate-flow-step"><b>3. Fit surrogate</b><span>Logistic regression learns from those pairs.</span></div><span aria-hidden="true">→</span>
+        <div class="surrogate-flow-step"><b>4. Evaluate</b><span>Compare on separate held-out records.</span></div>
+      </div>
+      <p class="surrogate-boundary"><strong>Important:</strong> this is an in-process local research simulation, not external API traffic. Displayed inputs, labels, coefficients, and scores come from the completed run. Held-out evaluation records are not used to train the surrogate.</p>
+    </section>
+    <section class="surrogate-run" aria-labelledby="surrogate-run-title">
+      <div class="surrogate-run-heading"><div><h2 id="surrogate-run-title">Build one from the extraction scenario</h2><p>The server runs the actual seeded sandbox in separate protection-on and protection-off sessions.</p></div><button class="button-primary" id="build-surrogate" type="button">Run and inspect training</button></div>
+      <p id="surrogate-status" class="surrogate-status" role="status" aria-live="polite">Ready. No training run has been started.</p>
+      <p id="surrogate-error" class="demo-load-error" role="alert" hidden></p>
+    </section>
+    <section id="surrogate-output" class="surrogate-output" aria-labelledby="surrogate-output-title" hidden>
+      <div class="surrogate-run-heading"><div><h2 id="surrogate-output-title">The surrogate made by this run</h2><p>Switch between the actual protected and unprotected runs. A blocked request is observed by the monitor but contributes no teacher label.</p></div></div>
+      <div class="surrogate-mode" role="group" aria-label="Choose which run's surrogate to inspect"><button type="button" id="surrogate-mode-off" aria-pressed="true">Unprotected run</button><button type="button" id="surrogate-mode-on" aria-pressed="false">Protected run</button></div>
+      <ol class="surrogate-stage-list" aria-label="Observed surrogate training stages">
+        <li><strong id="stage-queries">—</strong><span>candidate inputs observed</span></li><li><strong id="stage-pairs">—</strong><span>teacher answers used as training pairs</span></li><li><strong id="stage-fit">—</strong><span>surrogate fitted from those pairs</span></li><li><strong id="stage-evaluate">—</strong><span>held-out evaluation completed</span></li>
+      </ol>
+      <div class="surrogate-metrics" aria-label="Metrics from the selected local run">
+        <div><strong id="teacher-accuracy">—</strong><span>Teacher accuracy</span></div><div><strong id="surrogate-accuracy">—</strong><span>Surrogate accuracy</span></div><div><strong id="surrogate-agreement">—</strong><span>Agreement with teacher</span></div><div><strong id="training-pair-count">—</strong><span>Training pairs</span></div>
+      </div>
+      <div class="surrogate-detail-grid">
+        <section class="surrogate-parameters" aria-labelledby="surrogate-parameters-title"><h3 id="surrogate-parameters-title">Fitted logistic-regression parameters</h3><p id="surrogate-fit-description"></p><p class="surrogate-equation" id="surrogate-equation"></p><table class="surrogate-weight-table"><thead><tr><th scope="col">Parameter</th><th scope="col">Learned value</th></tr></thead><tbody id="surrogate-weights"></tbody></table><p class="technical-note">These coefficients are returned by the actual fit in this run; they are not example values. They are temporary demo output, not a saved deployed model.</p></section>
+        <section class="surrogate-pairs" aria-labelledby="surrogate-pairs-title"><h3 id="surrogate-pairs-title">Query-response training pairs</h3><p id="pairs-description"></p><div class="surrogate-pairs-scroll" role="region" aria-label="Scrollable actual query and answer training pairs" tabindex="0"><table class="surrogate-pair-table"><thead><tr><th scope="col">#</th><th scope="col">Age</th><th scope="col">Study</th><th scope="col">Failures</th><th scope="col">Absences</th><th scope="col">Teacher label</th></tr></thead><tbody id="surrogate-pair-rows"></tbody></table></div><p id="blocked-pair-note" class="technical-note"></p></section>
+      </div>
+      <p class="what-not"><strong>How to read the scores:</strong> accuracy compares predictions with the true held-out labels. Agreement compares the surrogate’s predictions with the teacher’s. Agreement measures imitation, not correctness.</p>
+    </section>
+  </main>
+</body>
+</html>

@@ -58,6 +58,11 @@ class GuidedCopyDemoApiTests(unittest.TestCase):
                     self.assertEqual(sum(item["status"] == "answered" for item in trace), run["queries_answered"])
                     self.assertEqual(run["feature_names"], ["age_scaled", "studytime_scaled", "failures_scaled", "absences_scaled"])
                     self.assertTrue(all(set(item["input"]) == set(run["feature_names"]) for item in trace))
+                    model = run["surrogate_model"]
+                    self.assertEqual(model["family"], "logistic regression")
+                    self.assertEqual(model["training_examples"], run["queries_answered"])
+                    self.assertEqual(set(model["coefficients"]), set(run["feature_names"]))
+                    self.assertTrue(all(isinstance(value, (int, float)) for value in model["coefficients"].values()))
                 self.assertFalse(result["protection_off"]["stopped"])
                 if scenario == "honest":
                     self.assertIsNone(result["protection_on"]["copy_agreement_pct"])
